@@ -299,7 +299,7 @@ proc setVideoCodec(inCodec: string, src: MediaInfo, rule: Rules,
   return $avcodec_get_name(rule.defaultVid)
 
 proc applyAdds(tl: var v3, args: var mainArgs,
-    interner: var StringInterner) {.raises: [AutoEditorError].} =
+    interner: var StringInterner, probes: Probes) {.raises: [AutoEditorError].} =
   ## Inject `add:` overlays as new layers. Each spec overlays its source on
   ## every base-layer (v[0]) clip whose section matches the spec's selector
   ## (0 = silent, 1 = normal), spanning the same timeline range. With
@@ -328,7 +328,7 @@ proc applyAdds(tl: var v3, args: var mainArgs,
     if spec.generator.len > 0:
       soundOnly[i] = isAudioGen(spec)
     else:
-      mis[i] = initMediaInfo(spec.path)
+      mis[i] = probes.probe(spec.path)
       soundOnly[i] = mis[i].v.len == 0
 
   # Audio-only timeline: synthesize a background base video track so the
@@ -423,7 +423,8 @@ proc applyAdds(tl: var v3, args: var mainArgs,
           args.mixAudioStreams = true
   tl.updateNumberOfSrc()
 
-proc applyLayers(tl: var v3, args: var mainArgs, interner: var StringInterner) =
+proc applyLayers(tl: var v3, args: var mainArgs, interner: var StringInterner,
+    probes: Probes) =
   ## Composite `args.layers` over the edit as the desktop app's
   ## buildOverlayJson does: the last layer lowest, the first on top, each
   ## clamped to [start, finish) of the output.
@@ -451,7 +452,7 @@ proc applyLayers(tl: var v3, args: var mainArgs, interner: var StringInterner) =
         except ActionParseError as e:
           error e.msg
       let src = interner.intern(spec.path)
-      let mi = initMediaInfo(spec.path)
+      let mi = probes.probe(spec.path)
       var track: seq[Clip]
       if spec.followCuts and not mi.isStill:
         # The base's sections, speeds included, so the layer stays in step
@@ -496,13 +497,13 @@ type BuiltTimeline* = object
   lengths*: MediaLengths ## of the inputs whose length the edit had to find
 
 proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
-    interner: var StringInterner, bar: Bar): BuiltTimeline =
+    interner: var StringInterner, bar: Bar, probes: Probes = nil): BuiltTimeline =
   ## Analyze the inputs and decide every cut without exporting anything.
   ## Release with `freeActions(args, result.tl)` when done.
   var tlV3: v3
   var usePath = ""
   var mi: MediaInfo
-  var lengths: MediaLengths
+  var lengths = (if probes != nil: probes.lengths else: default(MediaLengths))
   var markersPlaced = false
   if args.inputs.len == 0 and not stdin.isatty():
     let stdinContent = readAll(stdin)
@@ -543,8 +544,11 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
       var appended: Table[(int, int), Actions]
 
       for i in 0 ..< args.inputs.len:
-        let container = (try: av.open(args.inputs[i]) except IOError as e: error e.msg)
-        defer: container.close()
+        let container =
+          if probes != nil: probes.container(args.inputs[i])
+          else: (try: av.open(args.inputs[i]) except IOError as e: error e.msg)
+        defer:
+          if probes == nil: container.close()
 
         if i == 0 and args.frameRate == AVRational(num: 0, den: 0):
           if container.video.len > 0:
@@ -632,7 +636,9 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
                 if a.setActionRef == sIdx:
                   a.selector = aIdx
 
-        let inputMi = initMediaInfo(container.formatContext, args.inputs[i])
+        let inputMi =
+          if probes != nil: probes.probe(args.inputs[i])
+          else: initMediaInfo(container.formatContext, args.inputs[i])
 
         if not tlInitialized:
           mi = inputMi
@@ -647,8 +653,8 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
 
       tlV3.mapMarkers(args.markers)
       markersPlaced = true
-      applyAdds(tlV3, args, interner)
-      applyLayers(tlV3, args, interner)
+      applyAdds(tlV3, args, interner, probes)
+      applyLayers(tlV3, args, interner, probes)
       tlV3.applyArgs(args, audio)
       if args.transition.sign > 0:
         tlV3.addTransitions(args.transitionKind,
@@ -659,6 +665,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
 
   if args.markers.len > 0 and not markersPlaced:
     warning "Markers in source time only apply to media inputs; left out"
+  if probes != nil: probes.lengths = lengths
   BuiltTimeline(tl: tlV3, usePath: usePath, mi: mi, lengths: lengths)
 
 type EditPlan* = object

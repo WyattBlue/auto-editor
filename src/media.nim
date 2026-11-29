@@ -1,4 +1,4 @@
-import std/math
+import std/[math, os, tables, times]
 import ./[av, ffmpeg, log]
 import ./lib/lang
 import ./util/rational
@@ -159,6 +159,75 @@ proc initMediaInfo*(path: string): MediaInfo =
   let formatCtx = (try: av.openFormatCtx(path) except IOError as e: error e.msg)
   result = initMediaInfo(formatCtx, path)
   avformat_close_input(addr formatCtx)
+
+type FileStamp* = tuple[size: int64, mtime: Time]
+
+proc fileStamp*(path: string): FileStamp =
+  ## `path`'s size and modification time; (-1, 0) when it can't be read.
+  try:
+    let info = getFileInfo(path)
+    (info.size, info.lastWriteTime)
+  except OSError:
+    (-1'i64, Time())
+
+type Probes* = ref object
+  ## Files a timeline is built from, opened and probed once and kept for the
+  ## next build. Whoever keeps it drops a path whose file has changed.
+  cns: Table[string, InputContainer]
+  infos: Table[string, MediaInfo]
+  stamps: Table[string, FileStamp] # each path's, from just before it was read
+  lengths*: MediaLengths
+
+proc newProbes*(): Probes = Probes()
+
+proc note(p: Probes, path: string) =
+  # Taken before reading, so a write landing mid-read shows as a change.
+  if path notin p.stamps: p.stamps[path] = fileStamp(path)
+
+proc container*(p: Probes, path: string): InputContainer =
+  ## `path` opened. Analyses rewind it before reading, so builds can share it.
+  p.cns.withValue(path, cn): return cn[]
+  p.note(path)
+  result = (try: av.open(path) except IOError as e: error e.msg)
+  p.cns[path] = result
+
+proc probe*(p: Probes, path: string): MediaInfo =
+  ## `path`'s media info, probed once while `p` keeps it. `p` may be nil.
+  if p == nil: return initMediaInfo(path)
+  p.infos.withValue(path, mi): return mi[]
+  p.note(path)
+  let cn = p.cns.getOrDefault(path)
+  result =
+    if cn.formatContext != nil: initMediaInfo(cn.formatContext, path)
+    else: initMediaInfo(path)
+  p.infos[path] = result
+
+proc stampOf*(p: Probes, path: string): FileStamp =
+  ## The stamp `path` had when `p` first read it, or its stamp now.
+  p.stamps.withValue(path, st): return st[]
+  fileStamp(path)
+
+iterator paths*(p: Probes): string =
+  ## Every path `p` holds something for.
+  # Copied first, so a caller can forget paths as it goes.
+  var held: seq[string]
+  for path in p.stamps.keys: held.add path
+  for path in held: yield path
+
+proc forget*(p: Probes, path: string) =
+  if path in p.cns:
+    p.cns[path].close()
+    p.cns.del path
+  p.infos.del path
+  p.stamps.del path
+  p.lengths.del path
+
+proc close*(p: Probes) =
+  for cn in p.cns.values: cn.close()
+  p.cns.clear()
+  p.infos.clear()
+  p.stamps.clear()
+  p.lengths.clear()
 
 func makeSaneTimebase*(tb: AVRational): AVRational {.raises: [].} =
   # A 0/0 rate (no declared fps) is NaN as a float; av_d2q(NaN) is degenerate.

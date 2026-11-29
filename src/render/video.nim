@@ -252,6 +252,37 @@ proc resetDeint(st: DecState) =
   if st.deintNext != nil:
     av_frame_free(addr st.deintNext)
 
+type VideoSources* = ref object
+  ## Each source's decoders, with the frame each last gave, and its decoded
+  ## still, handed from one render to the next so a render at a frame the
+  ## last one reached doesn't seek and decode again. A source's first decoder
+  ## reads the media cache's container for it, so keep them together: forget
+  ## a source here when its container leaves the cache.
+  srcs: Table[ptr string, SrcState]
+
+proc free(s: SrcState) =
+  if s.still != nil:
+    av_frame_free(addr s.still)
+  for d in s.decoders:
+    if d.held != nil:
+      av_frame_free(addr d.held)
+    d.resetDeint()
+    avcodec_free_context(addr d.decoder)
+    if d.ownsCn: d.cn.close()
+  s.decoders.setLen(0)
+
+proc newVideoSources*(): VideoSources = VideoSources()
+
+proc forget*(vs: VideoSources, src: ptr string) =
+  ## Drop what `src` holds, as when its file changes.
+  if src in vs.srcs:
+    vs.srcs[src].free()
+    vs.srcs.del src
+
+proc close*(vs: VideoSources) =
+  for s in vs.srcs.values: s.free()
+  vs.srcs.clear()
+
 proc nextFrame(st: DecState, stream: ptr AVStream, frame: ptr AVFrame): bool =
   ## Decode the next frame into `frame`, false at the end of the stream.
   ## No encoder here codes fields (VideoToolbox can't at all), and effects and
@@ -954,15 +985,18 @@ func scaledVideoResolution*(resolution: (int32, int32),
 
 proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
     video: VideoSettings, myCache: MediaCache, startIndex = 0'i64,
-    stop: ptr Atomic[bool] = nil):
+    stop: ptr Atomic[bool] = nil, keep: VideoSources = nil):
     (ptr AVCodecContext, ptr AVStream, iterator(): (ptr AVFrame, int64)) =
   ## Frames from `startIndex` on. A set `stop` ends the iterator at its next
   ## call, freeing what it holds (a preview abandons a render this way).
+  ## With `keep`, sources' decoders come from it and stay in it at the end,
+  ## for the next render to pick up where this one left off.
 
   # One state object per source (decoders, seek bookkeeping, still/held frame
   # caches, loop accounting). Still-image sources (overlay logos/watermarks)
   # decode a single frame that is held for the clip's whole duration in `still`.
-  var srcs = initTable[ptr string, SrcState]()
+  let sources = (if keep != nil: keep else: newVideoSources())
+  template srcs: untyped = sources.srcs
   # Within a single timeline frame, two layers can reference the same source at
   # the same source-frame index (e.g. a clip composited over itself). The shared
   # per-source decoder can only be at one position, so memoize the raw decoded
@@ -982,6 +1016,10 @@ proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
     # getContainer turns a missing/unreadable source (e.g. `add:gone.mp4`)
     # into a clean error instead of an unhandled IOError.
     discard myCache.getContainer(src)
+    if src in srcs:
+      # Kept from an earlier render, whose frame numbers usedAt counts in.
+      for d in srcs[src].decoders: d.usedAt = -1
+      continue
 
     # Per-source state with mutable-decode defaults. Decoding always begins on a
     # keyframe, so frame 0 is always a valid seek point (observedKeyframes starts
@@ -1899,6 +1937,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
       avcodec_flush_buffers(st.decoder)
       st.resetDeint()
       st.lastSeekTarget = seekTarget
+      # The threshold guards the frames past an earlier seek-ahead; behind
+      # them now, a later far request would decode all the way up to it.
+      seekThreshold = min(seekThreshold, seekTarget)
       seekWant = want
       frameIndex = min(seekTarget, target - 1)
 
@@ -2539,16 +2580,5 @@ proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
     for _, f in decodedCache:
       var df = f
       av_frame_free(addr df)
-    for _, s in srcs:
-      if s.still != nil:
-        var sf = s.still
-        av_frame_free(addr sf)
-      for d in s.decoders:
-        if d.held != nil:
-          var hf = d.held
-          av_frame_free(addr hf)
-        d.resetDeint()
-        var p = d.decoder
-        avcodec_free_context(addr p)
-        if d.ownsCn: d.cn.close()
+    if keep == nil: sources.close()
     debug &"Total frames avoided decoding via seeks: {framesSaved}")
