@@ -23,3 +23,7 @@ func audioChannelName*(code: string): string {.raises: [].} =
   for (friendly, c) in audioChannelNames:
     if code == c:
       return friendly
+
+const
+  minSampleRate* = 100
+  maxSampleRate* = 768_000 ## the highest PCM rate in use

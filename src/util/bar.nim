@@ -7,7 +7,7 @@ when defined(macosx):
   import std/osproc
 
 import ../log
-import ./term
+import ../lib/term
 
 when not defined(windows):
   var termResized {.global.}: Atomic[bool]

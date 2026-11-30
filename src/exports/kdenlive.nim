@@ -1,7 +1,7 @@
 import std/[json, os, sequtils, strformat, strutils, sysrand, tables]
 import ../[action, log, media, timeline]
-import ../lib/dnorm16
-import ../util/[color, fun, rational, xml]
+import ../lib/[aspect, clock, dnorm16]
+import ../util/[color, rational, xml]
 import ./mlt
 
 proc genUuid*(): string =

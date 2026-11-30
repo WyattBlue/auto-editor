@@ -3,9 +3,9 @@ from std/math import round
 import ./[action, av, edit, ffmpeg, license, log, media, stats, timeline]
 import ./exports/[drops, edl, fcp11, fcp7, json, kdenlive, otio, shotcut]
 import ./imports/[edl, fcp11, fcp7, json]
-import ./lib/[editutil, lang]
+import ./lib/[clock, editutil, lang, paths]
 import ./render/[format, subtitle]
-import ./util/[bar, color, fun, rational, rules]
+import ./util/[bar, color, parse, rational, rules, timecode]
 when not defined(emscripten):
   from std/browsers import openDefaultBrowser
 

@@ -1,19 +1,9 @@
 import std/[os, strformat, strutils, terminal]
 import ../[about, cli, log]
-import ../util/fun
+import ../lib/[paths, text]
 import ./help
 
 assertArgumentOptions(cacheOptions, {})
-
-func formatBytes(intSize: BiggestInt): (string, string) =
-  if intSize < 1024:
-    return ($intSize, "B")
-  var size = intSize.float / 1024.0
-  for unit in ["KiB", "MiB", "GiB", "TiB"]:
-    if size < 1024.0:
-      return (&"{size:.2f}", unit)
-    size = size / 1024.0
-  return (&"{size:.2f}", "PiB")
 
 
 proc main*(args: seq[string]) =

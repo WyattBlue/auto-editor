@@ -1,7 +1,7 @@
 import std/[json, strformat]
 import ../[action, av, ffmpeg, log, media, timeline]
-import ../lib/lang
-import ../util/[color, fun, rational]
+import ../lib/[audioutil, lang]
+import ../util/[color, rational]
 
 proc parseActionOrErr(val: string): Action {.raises: [AutoEditorError].} =
   try: parseAction(val)

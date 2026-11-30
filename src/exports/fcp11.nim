@@ -1,8 +1,8 @@
 import std/[algorithm, strformat, strutils, tables]
 from std/math import ceil, round
 import ../[ffmpeg, log, media, timeline]
-import ../lib/lang
-import ../util/[fun, rational, speedmap, xml]
+import ../lib/[lang, paths]
+import ../util/[abspath, rational, speedmap, xml]
 
 #[
 Export a FCPXML 11 file readable with Final Cut Pro 10.6.8 or later.

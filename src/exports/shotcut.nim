@@ -1,7 +1,7 @@
 import std/[sequtils, strformat, strutils]
 import ../[action, ffmpeg, log, timeline]
-import ../lib/dnorm16
-import ../util/[color, fun, rational, xml]
+import ../lib/[aspect, clock, dnorm16, paths]
+import ../util/[color, rational, xml]
 import ./mlt
 
 

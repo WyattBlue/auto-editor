@@ -1,6 +1,6 @@
 import std/strformat
 import ../[ffmpeg, log]
-import ./fun
+import ../lib/paths
 
 
 type Rules* = object

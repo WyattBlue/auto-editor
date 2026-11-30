@@ -1,7 +1,7 @@
 import std/[algorithm, options, os, streams, strformat, strutils, times]
 import ./[about, ffmpeg, log]
-import ./lib/[dnorm16, sha]
-import ./util/[fun, rational]
+import ./lib/[dnorm16, paths, sha]
+import ./util/[abspath, rational]
 
 type CacheCodec = enum
   ccFloat32 = 0'u8 # raw float32
@@ -22,7 +22,8 @@ proc procTag(path: AbsPath, tb: AVRational, kind, args: string): string =
   var ctx = initSha1()
   ctx.update(key)
   let digest = ctx.finish()
-  for i in 0 ..< 8: result.add toHex(digest[i], 2)
+  for i in 0 ..< 8:
+    result.add toHex(digest[i], 2)
   result = result.toLowerAscii() & kind
 
 # Levels are cached in their in-memory form (Unorm16 / Snorm16 / float32) and

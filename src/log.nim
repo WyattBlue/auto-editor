@@ -1,7 +1,7 @@
 import std/[envvars, options, os, strformat, tables, times]
 import ./[action, cli, editexpr, ffmpeg]
-import ./lib/transitions
-import ./util/[color, rational, term, timecode]
+import ./lib/[term, transitions]
+import ./util/[color, rational, timecode]
 when not defined(emscripten):
   import std/strutils
 export editexpr, transitions
@@ -23,18 +23,6 @@ type
     name*: string
     version*: uint8
 
-  TimeKind* = enum
-    tkFrames ## whole frames at the timeline's rate
-    tkMillis ## milliseconds
-    tkTimecode ## SMPTE timecode, counted at the timeline's rate
-  TimeSpec* = object
-    ## A time as written, made into frames once the timeline's rate is known.
-    case kind*: TimeKind
-    of tkFrames, tkMillis: n*: int64
-    of tkTimecode:
-      tc*: Timecode
-      neg*: bool
-
 func `$`*(kind: ExportKind): string {.raises: [].} =
   case kind
   of exAuto: ""
@@ -51,20 +39,6 @@ func `$`*(kind: ExportKind): string {.raises: [].} =
   of exKdenlive: "kdenlive"
   of exPremiereOtio: "premiere-otio"
   of exEdl: "edl"
-
-func frames*(n: int64): TimeSpec {.raises: [].} =
-  TimeSpec(kind: tkFrames, n: n)
-
-func millis*(n: int64): TimeSpec {.raises: [].} =
-  TimeSpec(kind: tkMillis, n: n)
-
-func sign*(t: TimeSpec): int {.raises: [].} =
-  case t.kind
-  of tkFrames, tkMillis: cmp(t.n, 0'i64)
-  of tkTimecode:
-    if t.tc.h == 0 and t.tc.m == 0 and t.tc.s == 0 and t.tc.f == 0: 0
-    elif t.neg: -1
-    else: 1
 
 type
   NormKind* = enum

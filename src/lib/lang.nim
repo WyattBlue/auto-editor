@@ -65,17 +65,21 @@ func toLang*(a: string): Lang =
   ## The ISO 639-2/T code for the language `a` starts with, ignoring any
   ## region subtag as in "en-US": "eng". "und" when it isn't a language code.
   var n = 0
-  while n < a.len and a[n] notin {'-', '_'}: inc n
+  while n < a.len and a[n] notin {'-', '_'}:
+    inc n
   var code = a[0 ..< n].toLowerAscii
-  if n notin 2..3 or not code.allCharsInSet({'a'..'z'}): return undLang
+  if n notin 2..3 or not code.allCharsInSet({'a'..'z'}):
+    return undLang
   if n == 2:
     let i = iso639_1.binarySearch(code, cmpKey)
-    if i < 0: return undLang
+    if i < 0:
+      return undLang
     code = iso639_1[i][1]
   else:
     let i = iso639_2b.binarySearch(code, cmpKey)
     if i >= 0: code = iso639_2b[i][1]
-  for i in 0 ..< 3: result[i] = code[i]
+  for i in 0 ..< 3:
+    result[i] = code[i]
 
 iterator iso639_1Codes*(lang: Lang): string =
   ## The ISO 639-1 codes for `lang`, deprecated ones like "iw" included.

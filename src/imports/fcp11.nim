@@ -4,8 +4,8 @@
 
 import std/[algorithm, math, os, strformat, strutils, tables]
 import ../[action, av, log, timeline]
-import ../lib/lang
-import ../util/[color, fun, rational, speedmap, xml]
+import ../lib/[audioutil, lang, paths]
+import ../util/[color, rational, speedmap, xml]
 
 # Tags common in FCPXML, so the parsed tree can share their strings.
 const fcp11Tags = ["fcpxml", "resources", "format", "asset", "media-rep",

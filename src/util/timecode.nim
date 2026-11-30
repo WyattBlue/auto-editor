@@ -1,14 +1,41 @@
 ## SMPTE timecode, as EDLs count it: whole frames at an integer base, with
 ## drop-frame numbering for the NTSC rates.
+## Also `TimeSpec`, a time as written before the timeline's rate is known.
 
 import std/strutils
 from std/math import ceil
 import ../ffmpeg
 import ./rational
 
-type Timecode* = object
-  h*, m*, s*, f*: int64
-  drop*: bool ## written with a `;`, `.` or `,` separator
+type
+  TimeKind* = enum
+    tkFrames ## whole frames at the timeline's rate
+    tkMillis ## milliseconds
+    tkTimecode ## SMPTE timecode, counted at the timeline's rate
+  TimeSpec* = object
+    ## A time as written, made into frames once the timeline's rate is known.
+    case kind*: TimeKind
+    of tkFrames, tkMillis: n*: int64
+    of tkTimecode:
+      tc*: Timecode
+      neg*: bool
+  Timecode* = object
+    h*, m*, s*, f*: int64
+    drop*: bool ## written with a `;`, `.` or `,` separator
+
+func frames*(n: int64): TimeSpec {.raises: [].} =
+  TimeSpec(kind: tkFrames, n: n)
+
+func millis*(n: int64): TimeSpec {.raises: [].} =
+  TimeSpec(kind: tkMillis, n: n)
+
+func sign*(t: TimeSpec): int {.raises: [].} =
+  case t.kind
+  of tkFrames, tkMillis: cmp(t.n, 0'i64)
+  of tkTimecode:
+    if t.tc.h == 0 and t.tc.m == 0 and t.tc.s == 0 and t.tc.f == 0: 0
+    elif t.neg: -1
+    else: 1
 
 func timecodeBase*(tb: AVRational): int64 {.inline.} =
   ## The frames a second holds in timecode: 30 for 29.97, 24 for 23.976.

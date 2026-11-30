@@ -1,7 +1,8 @@
 import std/[json, os, sets, strutils, tables]
 from std/math import round, hypot, ceil, sin, cos, PI
 import ../[action, ffmpeg, log, media, timeline]
-import ../util/[color, fun, rational]
+import ../util/[abspath, color, rational]
+import ../lib/paths
 
 #[
 OpenTimelineIO (.otio) export, compatible with Adobe Premiere Pro.

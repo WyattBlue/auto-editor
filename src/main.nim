@@ -1,9 +1,9 @@
 import std/[options, os, parseutils, sequtils, strformat, strutils]
 import ./[about, action, cli, conductor, edit, ffmpeg, license, log]
 import ./cmds/[cache, desc, info, levels, subdump, whisper]
-import ./lib/[escape, suggest, tinyre]
+import ./lib/[audioutil, escape, paths, suggest, term, text, tinyre]
 import ./render/burnsubs
-import ./util/[color, fun, rational, term]
+import ./util/[color, parse, rational, timecode]
 from ./av import codecAlias
 when defined(emscripten):
   import ./av

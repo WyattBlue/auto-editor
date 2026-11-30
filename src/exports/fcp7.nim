@@ -1,7 +1,8 @@
 import std/[os, sets, strformat, tables]
 from std/math import ceil, round
 import ../[action, ffmpeg, log, media, timeline]
-import ../util/[fun, rational, speedmap, xml]
+import ../lib/paths
+import ../util/[rational, speedmap, xml]
 when defined(windows):
   import std/strutils
 

@@ -9,7 +9,8 @@
 import std/[algorithm, os, strformat, strutils, tables]
 from std/math import round
 import ../[log, timeline]
-import ../util/[fun, speedmap, timecode]
+import ../lib/paths
+import ../util/[speedmap, timecode]
 
 type
   Channel = enum

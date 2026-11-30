@@ -1,8 +1,8 @@
 import std/[sets, strformat, strutils, tables]
 from std/math import round
 import ./[action, av, ffmpeg, log, timeline]
-import ./lib/cliputil
-import ./util/[fun, rational]
+import ./lib/[cliputil, clock]
+import ./util/rational
 import ./vendor/csort/csort
 
 type f64 = float64

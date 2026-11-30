@@ -2,7 +2,7 @@ import std/[math, options, os, sequtils, strformat, strutils]
 import ./[av, editexpr, editlexer, editparse, ffmpeg, log]
 import ./analyze/[audio, blackdetect, motion, subtitle]
 import ./lib/[audioutil, dnorm16, suggest, tinyre, wordre]
-import ./util/[bar, fun, rational]
+import ./util/[bar, parse, rational]
 
 type
   NormSymbol = enum

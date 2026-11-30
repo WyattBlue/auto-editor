@@ -1,6 +1,6 @@
 import std/[strformat, strutils]
 import ../[cli, log]
-import ../util/[fun, term]
+import ../lib/[term, text]
 
 proc printHelp*(usage: string, opts: seq[OptDef]) {.noreturn.} =
   let termWidth = max(terminalWidth(), 40)
