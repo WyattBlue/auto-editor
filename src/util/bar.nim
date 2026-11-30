@@ -184,7 +184,7 @@ proc initBar*(barType: BarType): Bar =
       try:
         let (dateFormat, _) = execCmdEx("defaults read com.apple.menuextra.clock Show24Hour")
         ampm = dateFormat == "0\n"
-      except:
+      except OSError, IOError:
         discard
 
   let config = BarConfig(icon: icon, chars: chars, brackets: brackets,

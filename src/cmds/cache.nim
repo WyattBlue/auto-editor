@@ -15,7 +15,7 @@ proc main*(args: seq[string]) =
 
   if positionals.len > 0 and positionals[0] in ["clean", "clear"]:
     try: removeDir cacheDir
-    except: discard
+    except OSError as e: error &"Could not clear the cache: {e.msg}"
     return
 
   var totalSize: BiggestInt = 0
@@ -36,7 +36,7 @@ proc main*(args: seq[string]) =
           stdout.write "\e[90m", hashPart, "\e[0m"
           stdout.styledWriteLine(restPart, "  ", fgYellow, "size: ", fgGreen, sizeNum,
               fgBlue, sizeUnit, resetStyle)
-  except:
+  except OSError, IOError:
     discard
 
   if totalSize == 0:
