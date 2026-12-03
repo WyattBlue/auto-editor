@@ -67,8 +67,8 @@ func isAnnexB*(data: ptr uint8, size: int): bool =
 
 proc annexBToAvcC*(data: ptr uint8, size: int): seq[uint8] =
   ## An avcC record with four-byte lengths for Annex B parameter sets, or
-  ## nothing without both an SPS and a PPS. Only 8-bit 4:2:0 streams reach
-  ## partial-lossless, so the High profiles' chroma fields are fixed.
+  ## nothing without both an SPS and a PPS, or when the SPS can't be read
+  ## for the chroma format and bit depths the High profiles' record ends on.
   let nals = annexBToLengthPrefixed(data, size)
   var sps, pps: seq[seq[uint8]]
   var pos = 0
@@ -97,9 +97,21 @@ proc annexBToAvcC*(data: ptr uint8, size: int): seq[uint8] =
   for p in pps:
     result.add [uint8(p.len shr 8), uint8(p.len and 0xff)]
     result.add p
-  if sps[0][1] in [100'u8, 110, 122, 144]:
-    # chroma_format_idc 1, 8-bit luma and chroma, no SPS extensions
-    result.add [0xfd'u8, 0xf8, 0xf8, 0x00]
+  if sps[0][1] notin [66'u8, 77, 88]:
+    var r = rbspReader(sps[0], 4) # past the NAL header, profile and level
+    try:
+      discard r.ue # seq_parameter_set_id
+      let chroma = r.ue
+      if chroma == 3: discard r.bit
+      let lumaDepth = r.ue
+      let chromaDepth = r.ue
+      if chroma > 3 or lumaDepth > 7 or chromaDepth > 7:
+        return @[]
+      # no SPS extensions
+      result.add [0xfc'u8 or uint8(chroma), 0xf8'u8 or uint8(lumaDepth),
+        0xf8'u8 or uint8(chromaDepth), 0x00]
+    except ValueError:
+      return @[]
 
 proc annexBParameterSets*(data: ptr uint8, size: int): seq[uint8] =
   ## The SPS and PPS NAL units of an Annex B packet, still Annex B, or
@@ -121,10 +133,12 @@ proc annexBParameterSets*(data: ptr uint8, size: int): seq[uint8] =
   if not (sawSps and sawPps):
     result.setLen(0)
 
-proc h264SupportsPartialLossless*(format: cint, header: seq[uint8]): bool =
+proc h264SupportsPartialLossless*(format: cint, encoder: ptr AVCodec,
+    header: seq[uint8]): bool =
   ## `header` is the stream's extradata, or its in-band parameter sets when
   ## it has none (MPEG-TS).
-  if format != AV_PIX_FMT_YUV420P.cint or header.len == 0:
+  if encoder.encodeFormat(AVPixelFormat(format)) == AV_PIX_FMT_NONE or
+      header.len == 0:
     return false
   let extra = addr header[0]
   # Annex B sources get their samples and an avcC rewritten as they copy.

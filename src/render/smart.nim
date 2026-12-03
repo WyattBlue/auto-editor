@@ -129,6 +129,56 @@ proc encoderSupports*(encoder: ptr AVCodec, format: AVPixelFormat): bool =
     inc i
   false
 
+func limitedTwin*(format: AVPixelFormat): AVPixelFormat =
+  ## The format with a full-range one's planes, which leaves the range to
+  ## `color_range`, or none for any other format.
+  if format == AV_PIX_FMT_YUVJ420P: AV_PIX_FMT_YUV420P
+  elif format == AV_PIX_FMT_YUVJ422P: AV_PIX_FMT_YUV422P
+  elif format == AV_PIX_FMT_YUVJ444P: AV_PIX_FMT_YUV444P
+  else: AV_PIX_FMT_NONE
+
+proc encodeFormat*(encoder: ptr AVCodec, format: AVPixelFormat): AVPixelFormat =
+  ## The format `encoder` takes a source's `format` frames in without
+  ## converting them, or none. Hardware encoders don't list the full-range
+  ## formats, but take full-range frames under the plain format's name.
+  if encoder.encoderSupports(format): format
+  elif encoder.encoderSupports(format.limitedTwin): format.limitedTwin
+  else: AV_PIX_FMT_NONE
+
+type BitReader* = object
+  data*: seq[uint8]
+  pos*: int
+
+func rbspReader*(nal: openArray[uint8], header: int): BitReader =
+  ## Reads a NAL unit's payload, past its `header` bytes, without the
+  ## emulation prevention bytes.
+  var zeros = 0
+  for i in header ..< nal.len:
+    let b = nal[i]
+    if zeros >= 2 and b == 3:
+      zeros = 0
+    else:
+      zeros = (if b == 0: zeros + 1 else: 0)
+      result.data.add b
+
+proc bit*(r: var BitReader): int =
+  if r.pos >= r.data.len * 8:
+    raise newException(ValueError, "SPS ends early")
+  result = int((r.data[r.pos shr 3] shr (7 - (r.pos and 7))) and 1)
+  inc r.pos
+
+proc bits*(r: var BitReader, n: int): int =
+  for _ in 0..<n:
+    result = result shl 1 or r.bit
+
+proc ue*(r: var BitReader): int =
+  var zeros = 0
+  while r.bit == 0:
+    inc zeros
+    if zeros > 31:
+      raise newException(ValueError, "bad Exp-Golomb code")
+  (1 shl zeros) - 1 + r.bits(zeros)
+
 # --- Annex B <-> four-byte-length NAL conversion, shared by H.264 and HEVC ---
 
 func startCodeLen*(data: ptr UncheckedArray[uint8], size, pos: int): int =

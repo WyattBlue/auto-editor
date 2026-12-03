@@ -80,28 +80,6 @@ proc hevcInBandParameterSets*(data: ptr uint8, size: int): seq[uint8] =
     result.add sets[pos + 4 ..< pos + 4 + n]
     pos += 4 + n
 
-type BitReader = object
-  data: seq[uint8]
-  pos: int
-
-proc bit(r: var BitReader): int =
-  if r.pos >= r.data.len * 8:
-    raise newException(ValueError, "SPS ends early")
-  result = int((r.data[r.pos shr 3] shr (7 - (r.pos and 7))) and 1)
-  inc r.pos
-
-proc bits(r: var BitReader, n: int): int =
-  for _ in 0..<n:
-    result = result shl 1 or r.bit
-
-proc ue(r: var BitReader): int =
-  var zeros = 0
-  while r.bit == 0:
-    inc zeros
-    if zeros > 31:
-      raise newException(ValueError, "bad Exp-Golomb code")
-  (1 shl zeros) - 1 + r.bits(zeros)
-
 proc annexBToHvcC*(data: ptr uint8, size: int): seq[uint8] =
   ## An hvcC record with four-byte lengths for Annex B parameter sets, or
   ## nothing without a VPS, SPS and PPS. Its header fields come from the SPS.
@@ -124,14 +102,7 @@ proc annexBToHvcC*(data: ptr uint8, size: int): seq[uint8] =
     if list.len > 0xffff or list.anyIt(it.len > 0xffff):
       return
 
-  var r = BitReader()
-  var zeros = 0
-  for b in sps[2 .. ^1]: # drop emulation prevention bytes
-    if zeros >= 2 and b == 3:
-      zeros = 0
-    else:
-      zeros = (if b == 0: zeros + 1 else: 0)
-      r.data.add b
+  var r = rbspReader(sps, 2)
   if r.data.len < 13:
     return
   try:
@@ -214,7 +185,8 @@ proc hevcSupportsPartialLossless*(format: cint, encoder: ptr AVCodec,
     header: seq[uint8]): bool =
   ## `header` is the stream's extradata, or its in-band parameter sets when
   ## it has none (MPEG-TS).
-  if not encoder.encoderSupports(AVPixelFormat(format)) or header.len == 0:
+  if encoder.encodeFormat(AVPixelFormat(format)) == AV_PIX_FMT_NONE or
+      header.len == 0:
     return false
   let extra = addr header[0]
   # Annex B sources get their samples and an hvcC rewritten as they copy.
