@@ -226,6 +226,7 @@ type
     lastReqIndex: int           # last obj.index requested (held-frame reuse)
     loopBase: int               # source frames consumed by completed loops
     usedAt: int64               # timeline frame it last decoded for; -1 = never
+    exactFrom: int64            # stream pts; before it only reference frames decode
     deintW, deintH, deintFmt: cint # what deint was built for
     ownsCn: bool                # opened for this decoder, not the media cache's
     deintDone: bool             # deint has been sent end-of-stream
@@ -306,7 +307,8 @@ proc nextFrame(st: DecState, stream: ptr AVStream, frame: ptr AVFrame): bool =
       return false
     else:
       var got = false
-      for _ in st.cn.flushDecode(stream.index.cint, st.decoder, frame):
+      for _ in st.cn.flushDecode(stream.index.cint, st.decoder, frame,
+          st.exactFrom):
         got = true
         break
       if not got and st.deint != nil:
@@ -349,7 +351,8 @@ proc nextFrame(st: DecState, stream: ptr AVStream, frame: ptr AVFrame): bool =
 proc newDecState(cn: InputContainer, decoder: ptr AVCodecContext,
     ownsCn: bool): DecState =
   DecState(cn: cn, ownsCn: ownsCn, decoder: decoder, frameIndex: -1,
-    seekThreshold: 10, lastSeekTarget: -1, lastReqIndex: -1, usedAt: -1)
+    seekThreshold: 10, lastSeekTarget: -1, lastReqIndex: -1, usedAt: -1,
+    exactFrom: AV_NOPTS_VALUE)
 
 proc buildKeyframeIndex(stream: ptr AVStream, fps: float,
     defaultInterval: int): KeyframeIndex =
@@ -1950,6 +1953,18 @@ proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
     let holdPastEnd = obj.win >= 0 and not obj.incoming
     var lastGood: ptr AVFrame = nil
     var fromHeld = false
+    # Catching up to a far target decodes frames only to drop them. Those no
+    # other frame references needn't be decoded at all, until close enough to
+    # the target that it and the frame before it, which bwdif needs, come
+    # whole. The lead also covers frames a frame-threaded decoder already has.
+    var exactAll = ss.frameRate.num <= 0 or ss.frameRate.den <= 0
+    template aimSkip() =
+      let lead = if exactAll: 0 else: max(2, int(ceil(0.3 * ss.frameRate.float)))
+      st.exactFrom =
+        if exactAll or target <= lead: AV_NOPTS_VALUE
+        else: videoFrameToTimestamp(target - lead, ss.frameRate,
+          myStream.time_base) + st.cn.startPts(myStream)
+    aimSkip()
     while frameIndex < target:
       if target - frameIndex > ss.kfInterval and frameIndex > seekThreshold:
         if st.lastSeekTarget != target:
@@ -2007,9 +2022,28 @@ proc makeNewVideoFrames*(output: var OutputContainer, tl: v3, args: mainArgs,
           debug &"Seek landed at frame {frameIndex}, avoided decoding {framesAvoided} frames"
           framesSaved += framesAvoided
           hasSeekFrame = false
+      elif not exactAll and st.decoder.skip_frame != AVDISCARD_DEFAULT:
+        # The stream ended while still skipping, so its last frames may be
+        # among the skipped. Which frame is last decides where a loop wraps,
+        # what is held past the end, and whether a later request is behind
+        # the decoder, so decode the tail again in full.
+        exactAll = true
+        aimSkip()
+        st.decoder.skip_frame = AVDISCARD_DEFAULT
+        let want = max(frameIndex, 0)
+        let idx = upperBound(ss.observedKeyframes, want) - 1
+        let seekTarget = if idx >= 0: ss.observedKeyframes[idx] else: 0
+        st.cn.seek(
+          videoFrameToTimestamp(seekTarget, ss.frameRate, myStream.time_base) +
+          st.cn.startPts(myStream), stream = myStream)
+        avcodec_flush_buffers(st.decoder)
+        st.resetDeint()
+        seekWant = want
+        seekMargin = 0
       elif looping and frameIndex >= 0:
         loopBase += frameIndex + 1
         target = obj.index - loopBase
+        aimSkip()
         st.cn.seek(0, stream = myStream)
         avcodec_flush_buffers(st.decoder)
         st.resetDeint()

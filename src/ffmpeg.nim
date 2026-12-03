@@ -322,6 +322,7 @@ const
   AVMEDIA_TYPE_SUBTITLE* = AVMediaType(3)
   AVMEDIA_TYPE_ATTACHMENT* = AVMediaType(4)
   AVDISCARD_DEFAULT* = AVDiscard(0)
+  AVDISCARD_NONREF* = AVDiscard(8)       # Discard frames no other frame references
   AVDISCARD_ALL* = AVDiscard(48)         # Discard all packets for the stream
   AVFMT_GLOBALHEADER* = 0x0040
   AV_CODEC_FLAG_GLOBAL_HEADER* = 4194304 # 1 << 22

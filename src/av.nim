@@ -522,10 +522,14 @@ iterator decode*(container: InputContainer, index: cint, codecCtx: ptr AVCodecCo
     yield frame
 
 iterator flushDecode*(container: InputContainer, index: cint,
-    codecCtx: ptr AVCodecContext, frame: ptr AVFrame): ptr AVFrame =
+    codecCtx: ptr AVCodecContext, frame: ptr AVFrame,
+    exactFrom: int64 = AV_NOPTS_VALUE): ptr AVFrame =
   ## Drain-first decode loop. Always pulls all available frames out of the decoder
   ## before sending more packets, so we never hit AVERROR(EAGAIN) on send, which would
   ## silently drop the packet.
+  ## Frames timed before `exactFrom` that no other frame references are never
+  ## decoded, so they aren't yielded. `codecCtx.skip_frame` is left as the last
+  ## packet set it.
   var ret: cint
   let packet = container.packet
   var flushed = false
@@ -547,6 +551,12 @@ iterator flushDecode*(container: InputContainer, index: cint,
         flushed = true
       else:
         if packet.stream_index == index:
+          # Go by the packet's time, not the last frame out: decode order
+          # runs ahead of display order by the reorder delay.
+          codecCtx.skip_frame =
+            if packet.pts != AV_NOPTS_VALUE and packet.pts < exactFrom:
+              AVDISCARD_NONREF
+            else: AVDISCARD_DEFAULT
           discard avcodec_send_packet(codecCtx, packet)
         av_packet_unref(packet)
 
