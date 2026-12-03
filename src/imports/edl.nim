@@ -11,6 +11,7 @@
 import std/[algorithm, os, strformat, strutils, tables]
 from std/math import round
 import ../[action, av, ffmpeg, log, media, timeline]
+import ../lib/numparse
 import ../util/[color, rational, timecode]
 
 type
@@ -206,15 +207,12 @@ proc parse(text: string): Parsed =
         if toks.len >= 3 and result.events.len > 0:
           var fpsAt = -1
           var tc: Timecode
+          var fps: float
           for i in countdown(toks.len - 1, 2):
-            if not parseTimecode(toks[i], tc):
-              try:
-                discard parseFloat(toks[i])
-                fpsAt = i
-                break
-              except ValueError: discard
+            if not parseTimecode(toks[i], tc) and toFloat(toks[i], fps):
+              fpsAt = i
+              break
           if fpsAt >= 2:
-            let fps = (try: parseFloat(toks[fpsAt]) except ValueError: 0.0)
             result.events[^1].m2.add (toks[1 ..< fpsAt].join(" "), fps)
       elif upper.startsWith("AUD"):
         if result.events.len > 0 and result.events[^1].lines.len > 0:

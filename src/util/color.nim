@@ -54,7 +54,8 @@ func toRgb*(color: RGBColor, colorspace = 1, fullRange = false): RGBColor =
   func toByte(v: float): uint8 {.inline.} = uint8(round(clamp(v, 0.0, 1.0) * 255))
   RGBColor(red: toByte(r), green: toByte(g), blue: toByte(b))
 
-func findColor(name: string): RGBColor {.raises: [ValueError].} =
+func findColor(name: string, color: var RGBColor): bool =
+  ## Sets `color` to the one FFmpeg knows as `name`; false if it knows none.
   var idx: cint = 0
   while true:
     var rgb: ptr uint8 = nil
@@ -63,9 +64,10 @@ func findColor(name: string): RGBColor {.raises: [ValueError].} =
       break
     if rgb != nil and cmpIgnoreCase($entry, name) == 0:
       let comps = cast[ptr UncheckedArray[uint8]](rgb)
-      return RGBColor(red: comps[0], green: comps[1], blue: comps[2])
+      color = RGBColor(red: comps[0], green: comps[1], blue: comps[2])
+      return true
     inc idx
-  raise newException(ValueError, "Unknown color: " & name)
+  false
 
 func parseColor*(hexString: string): RGBColor {.raises: [ValueError].} =
   if hexString.toLowerAscii.startsWith("yuv#"):
@@ -80,10 +82,9 @@ func parseColor*(hexString: string): RGBColor {.raises: [ValueError].} =
     return
 
   if not hexString.startsWith("#"):
-    try:
-      return findColor(hexString)
-    except ValueError:
+    if not findColor(hexString, result):
       raise newException(ValueError, "Unknown color name: " & hexString)
+    return
 
   let hexValue = hexString.substr(1)
   if not hexValue.allCharsInSet(HexDigits):

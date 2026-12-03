@@ -105,39 +105,36 @@ proc annexBToHvcC*(data: ptr uint8, size: int): seq[uint8] =
   var r = rbspReader(sps, 2)
   if r.data.len < 13:
     return
-  try:
-    discard r.bits(4) # sps_video_parameter_set_id
-    let maxSubLayers = r.bits(3)
-    let nesting = r.bit
-    let ptl = r.data[1 .. 12] # general profile, tier, flags and level
-    r.pos += 96
-    var profilePresent, levelPresent: array[8, bool]
-    for i in 0..<maxSubLayers:
-      profilePresent[i] = r.bit == 1
-      levelPresent[i] = r.bit == 1
-    if maxSubLayers > 0:
-      r.pos += 2 * (8 - maxSubLayers)
-    for i in 0..<maxSubLayers:
-      if profilePresent[i]: r.pos += 88
-      if levelPresent[i]: r.pos += 8
-    discard r.ue # sps_seq_parameter_set_id
-    let chroma = r.ue
-    if chroma == 3: discard r.bit
-    discard r.ue
-    discard r.ue
-    if r.bit == 1:
-      for _ in 0..3: discard r.ue
-    let lumaDepth = r.ue
-    let chromaDepth = r.ue
-    if chroma > 3 or lumaDepth > 7 or chromaDepth > 7:
-      return
-    result = @[1'u8]
-    result.add ptl
-    result.add [0xf0'u8, 0, 0xfc, 0xfc or uint8(chroma),
-      0xf8 or uint8(lumaDepth), 0xf8 or uint8(chromaDepth), 0, 0,
-      uint8((maxSubLayers + 1) shl 3 or nesting shl 2 or 3), 3]
-  except ValueError:
+  discard r.bits(4) # sps_video_parameter_set_id
+  let maxSubLayers = r.bits(3)
+  let nesting = r.bit
+  let ptl = r.data[1 .. 12] # general profile, tier, flags and level
+  r.pos += 96
+  var profilePresent, levelPresent: array[8, bool]
+  for i in 0..<maxSubLayers:
+    profilePresent[i] = r.bit == 1
+    levelPresent[i] = r.bit == 1
+  if maxSubLayers > 0:
+    r.pos += 2 * (8 - maxSubLayers)
+  for i in 0..<maxSubLayers:
+    if profilePresent[i]: r.pos += 88
+    if levelPresent[i]: r.pos += 8
+  discard r.ue # sps_seq_parameter_set_id
+  let chroma = r.ue
+  if chroma == 3: discard r.bit
+  discard r.ue
+  discard r.ue
+  if r.bit == 1:
+    for _ in 0..3: discard r.ue
+  let lumaDepth = r.ue
+  let chromaDepth = r.ue
+  if r.failed or chroma > 3 or lumaDepth > 7 or chromaDepth > 7:
     return
+  result = @[1'u8]
+  result.add ptl
+  result.add [0xf0'u8, 0, 0xfc, 0xfc or uint8(chroma),
+    0xf8 or uint8(lumaDepth), 0xf8 or uint8(chromaDepth), 0, 0,
+    uint8((maxSubLayers + 1) shl 3 or nesting shl 2 or 3), 3]
   for i, list in nals:
     result.add [uint8(32 + i), uint8(list.len shr 8), uint8(list.len and 0xff)]
     for nal in list:

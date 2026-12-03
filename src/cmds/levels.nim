@@ -1,32 +1,26 @@
 import std/[options, strformat, strutils]
 import ../[av, cache, cli, editparse, ffmpeg, log]
 import ../analyze/[audio, blackdetect, motion, subtitle]
-import ../lib/[audioutil, dnorm16, tinyre]
+import ../lib/[audioutil, dnorm16, numparse, tinyre]
 import ../util/rational
 import ./help
 
 proc parseUnitFloat(name, value: string): float32 =
-  let f = (
-    try: parseFloat(value)
-    except ValueError: error &"Invalid {name}: {value}"
-  )
+  var f: float
+  if not toFloat(value, f): error &"Invalid {name}: {value}"
   # `not (>= and <=)` so NaN is rejected too.
   if not (f >= 0.0 and f <= 1.0): error &"{name} must be in range [0, 1]"
   result = f.float32
 
 proc parseStream(value: string): int16 =
-  let n = (
-    try: parseInt(value)
-    except ValueError: error &"Invalid stream: {value}"
-  )
+  var n: int
+  if not toInt(value, n): error &"Invalid stream: {value}"
   if n < 0 or n > 1000: error &"Invalid stream: {value}"
   result = n.int16
 
 proc parseNatural(name, value: string, positive = false): int32 =
-  let n = (
-    try: parseInt(value)
-    except ValueError: error &"Invalid {name}: {value}"
-  )
+  var n: int
+  if not toInt(value, n): error &"Invalid {name}: {value}"
   if (positive and n < 1) or n < 0 or n > high(int32):
     error &"Invalid {name}: {value}"
   result = n.int32

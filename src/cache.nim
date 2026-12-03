@@ -53,29 +53,30 @@ proc saveCache[T](filename: string, data: seq[T]) =
     except OSError: discard
     raise
 
-proc loadCache[T](filename: string): seq[T] =
+proc loadCache[T](filename: string): Option[seq[T]] {.raises: [IOError].} =
+  ## The levels in `filename`, or none when there is no such file or it
+  ## doesn't hold a whole run of `T`.
   var f: File
   if not open(f, filename):
-    raise newException(IOError, "")
+    return
   defer: f.close()
 
   var header {.noinit.}: array[5, byte] # codec byte + int32 length
-  if f.readBuffer(addr header[0], 5) != 5:
-    raise newException(IOError, "cache truncated")
-  if header[0] != uint8(codecOf(T)):
-    raise newException(IOError, "cache codec mismatch")
+  if f.readBuffer(addr header[0], 5) != 5 or header[0] != uint8(codecOf(T)):
+    return
   var length32: int32
   copyMem(addr length32, addr header[1], 4)
   let length = length32.int
   # Untrusted length: newSeq on a corrupt value is an uncatchable RangeDefect
   # or a giant allocation.
   if length < 0 or length.int64 * sizeof(T) != f.getFileSize() - 5:
-    raise newException(IOError, "cache length corrupt")
-  result = newSeq[T](length)
+    return
+  var data = newSeq[T](length)
   if length > 0:
     let want = length * sizeof(T)
-    if f.readBuffer(addr result[0], want) != want:
-      raise newException(IOError, "cache truncated")
+    if f.readBuffer(addr data[0], want) != want:
+      return
+  some(data)
 
 # Non-generic so `version` (referenced via the `&` macro) binds; it won't
 # inside a generic proc body.
@@ -83,10 +84,11 @@ proc cacheDir(): string {.inline.} = getTempDir() / &"ae-{version}"
 proc cacheFilePath(path: AbsPath, tb: AVRational, kind, args: string): string =
   cacheDir() / &"{procTag(path, tb, kind, args)}.bin"
 
-proc readCache*[T](path: string, tb: AVRational, kind, args: string): Option[seq[T]] =
+proc readCache*[T](path: string, tb: AVRational, kind, args: string):
+    Option[seq[T]] {.raises: [].} =
   try:
-    return some(loadCache[T](cacheFilePath(path.absPath, tb, kind, args)))
-  except Exception:
+    return loadCache[T](cacheFilePath(path.absPath, tb, kind, args))
+  except IOError, OSError, AutoEditorError:
     return none(seq[T])
 
 type CacheEntry = tuple[path: string, mtime: Time]

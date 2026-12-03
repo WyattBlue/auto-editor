@@ -2,7 +2,7 @@
 ## units, thresholds, bitrates and times.
 
 import std/[math, strformat, strutils]
-import ../lib/[dnorm16, timeunit]
+import ../lib/[dnorm16, numparse, timeunit]
 import ../log
 import ./timecode
 
@@ -18,11 +18,10 @@ proc splitNumStr*(val: string): (float64, string) =
       break
     index += 1
   let (num, unit) = (val[0 ..< index], val[index .. ^1])
-  try:
-    let floatNum = parseFloat(num.replace(" ", ""))
-    return (floatNum, unit)
-  except ValueError:
+  var floatNum: float
+  if not toFloat(num.replace(" ", ""), floatNum):
     error &"Invalid number: '{val}'"
+  (floatNum, unit)
 
 proc parseThres*(val: string): Unorm16 =
   let (num, unit) = splitNumStr(val)
@@ -105,7 +104,8 @@ proc parseClock(val: string): TimeSpec =
       elif c notin Digits: dots = 2
     if part.len == 0 or dots > 1 or dots == 1 and i < parts.high:
       error &"'{val}': Write a time as MM:SS or HH:MM:SS, or timecode as HH:MM:SS:FF"
-    let x = (try: parseFloat(part) except ValueError: 0.0)
+    var x: float
+    discard toFloat(part, x)
     if i > 0 and x >= 60:
       error &"'{val}': Minutes and seconds must be under 60"
     total = total * 60 + x

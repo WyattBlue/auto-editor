@@ -206,16 +206,15 @@ proc writeXml*(root: XmlNode, output: string) {.raises: [AutoEditorError].} =
 const xmlMaxDepth = 256
 
 type
-  XmlTooDeep = object of CatchableError
-
   XmlReader = object
     x: XmlLexer
     errors: seq[string]
     tags: seq[string] # literals: a copy shares their storage
     tagIds: Table[string, int]
+    tooDeep: bool # nesting passed xmlMaxDepth; every level stops reading
 
 proc parseElement(r: var XmlReader, depth: int): XmlNode
-    {.raises: [IOError, XmlTooDeep].}
+    {.raises: [IOError].}
 
 template addError(r: var XmlReader, msg: string) =
   # Only the first error is reported, and `errorMsg` rereads the file up to
@@ -231,10 +230,12 @@ proc addText(parent: XmlNode, text: string) =
     parent.children.add newText(text)
 
 proc parseChildren(r: var XmlReader, n: XmlNode, depth: int)
-    {.raises: [IOError, XmlTooDeep].} =
+    {.raises: [IOError].} =
   if depth > xmlMaxDepth:
-    raise newException(XmlTooDeep, "")
-  while true:
+    r.addError errorMsg(r.x, "elements nested deeper than " &
+      $xmlMaxDepth & " levels")
+    r.tooDeep = true
+  while not r.tooDeep:
     case r.x.kind
     of xmlElementEnd:
       if r.x.elementName == n.str:
@@ -264,7 +265,7 @@ proc parseChildren(r: var XmlReader, n: XmlNode, depth: int)
       r.x.next()
 
 proc parseElement(r: var XmlReader, depth: int): XmlNode
-    {.raises: [IOError, XmlTooDeep].} =
+    {.raises: [IOError].} =
   let id = r.tagIds.getOrDefault(r.x.elementName, -1)
   result = newElement(if id >= 0: r.tags[id] else: r.x.elementName)
   if r.x.kind == xmlElementOpen:
@@ -308,11 +309,7 @@ proc parseXmlFile*(path: string, knownTags: openArray[string] = []): XmlNode
       r.x.next()
       case r.x.kind
       of xmlElementOpen, xmlElementStart:
-        try:
-          result = r.parseElement(0)
-        except XmlTooDeep:
-          r.addError errorMsg(r.x, "elements nested deeper than " &
-            $xmlMaxDepth & " levels")
+        result = r.parseElement(0)
         break
       of xmlWhitespace, xmlSpecial, xmlPI: discard
       of xmlError:

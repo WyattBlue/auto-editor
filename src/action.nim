@@ -1,5 +1,5 @@
 import std/[algorithm, hashes, math, options, sequtils, strformat, strutils]
-import ./lib/[dnorm16, escape, suggest, timeunit]
+import ./lib/[dnorm16, escape, numparse, suggest, timeunit]
 import ./util/color
 
 type
@@ -608,15 +608,16 @@ func applyEase*(e: Easing, t: float32): float32 =
 proc pFloat(s: string): float32 {.raises: [ActionParseError].} =
   # parseFloat accepts "nan" and "inf", which slip past `v < lo or v > hi`
   # checks and are UB when converted to an int.
-  result =
-    try: parseFloat(s).float32
-    except ValueError: raise newException(ActionParseError, &"Invalid float value: {s}")
+  var f: float
+  if not toFloat(s, f):
+    raise newException(ActionParseError, &"Invalid float value: {s}")
+  result = f.float32
   if classify(result) in {fcNan, fcInf, fcNegInf}:
     raise newException(ActionParseError, &"Invalid float value: {s}")
 
 proc pInt(s: string, what = "integer value"): int {.raises: [ActionParseError].} =
-  try: parseInt(s)
-  except ValueError: raise newException(ActionParseError, &"Invalid {what}: {s}")
+  if not toInt(s, result):
+    raise newException(ActionParseError, &"Invalid {what}: {s}")
 
 proc parseDuration(spec: string): (float32, DurUnit) {.raises: [ActionParseError].} =
   ## "2s" or "2sec" -> (2, duSec); "30", "30f" or "30frames" -> (30, duFrames).
@@ -625,9 +626,9 @@ proc parseDuration(spec: string): (float32, DurUnit) {.raises: [ActionParseError
   var tu: TimeUnit
   if not parseTimeUnit(suffix, tu):
     raise newException(ActionParseError, &"Invalid duration: {spec}")
-  let n =
-    try: parseFloat(num)
-    except ValueError: raise newException(ActionParseError, &"Invalid duration: {spec}")
+  var n: float
+  if not toFloat(num, n):
+    raise newException(ActionParseError, &"Invalid duration: {spec}")
   result =
     if tu == tuFrames: (n.float32, duFrames)
     else: (float32(n * tu.seconds), duSec)
@@ -951,9 +952,8 @@ func flagV(on = true): Option[ArgValue] = some(ArgValue(kind: akFlag, on: on))
 
 proc pNum(s: string): float64 {.raises: [ActionParseError].} =
   ## A number that's finite as the float32 it's packed into.
-  result =
-    try: parseFloat(s)
-    except ValueError: raise newException(ActionParseError, &"Invalid float value: {s}")
+  if not toFloat(s, result):
+    raise newException(ActionParseError, &"Invalid float value: {s}")
   if classify(float32(result)) in {fcNan, fcInf, fcNegInf}:
     raise newException(ActionParseError, &"Invalid float value: {s}")
 
@@ -963,9 +963,9 @@ proc pDur(spec: string): (float64, DurUnit) {.raises: [ActionParseError].} =
   var tu: TimeUnit
   if not parseTimeUnit(suffix, tu):
     raise newException(ActionParseError, &"Invalid duration: {spec}")
-  let n =
-    try: parseFloat(num)
-    except ValueError: raise newException(ActionParseError, &"Invalid duration: {spec}")
+  var n: float
+  if not toFloat(num, n):
+    raise newException(ActionParseError, &"Invalid duration: {spec}")
   result = if tu == tuFrames: (n, duFrames) else: (n * tu.seconds, duSec)
   # `not (a and b)` so NaN fails too; inf would write a timeline that can't
   # be read back.
@@ -1097,9 +1097,7 @@ proc shapeSpec(parts: seq[string], name: string): ActionSpec {.
     else: -1
 
   proc setSlot(i: int, raw, ctx: string) {.raises: [ActionParseError].} =
-    try:
-      vals[i] = parseInt(raw)
-    except ValueError:
+    if not toInt(raw, vals[i]):
       raise newException(ActionParseError, &"{name}: invalid integer: {ctx}")
     if vals[i] < low(int32).int or vals[i] > high(int32).int:
       raise newException(ActionParseError, &"{name}: value out of range: {ctx}")
@@ -1148,9 +1146,9 @@ proc polySpec(parts: seq[string], name: string): ActionSpec {.
   var gotPoly = false
 
   proc addPoint(raw, ctx: string): int32 {.raises: [ActionParseError].} =
-    let v = try: parseInt(raw)
-      except ValueError: raise newException(ActionParseError,
-        &"{name}: invalid integer: {ctx}")
+    var v: int
+    if not toInt(raw, v):
+      raise newException(ActionParseError, &"{name}: invalid integer: {ctx}")
     if v < low(int32).int or v > high(int32).int:
       raise newException(ActionParseError, &"{name}: value out of range: {ctx}")
     int32(v)
@@ -1175,8 +1173,9 @@ proc polySpec(parts: seq[string], name: string): ActionSpec {.
       for num in nums:
         pts.add addPoint(num, p)
     elif p.startsWith("feather="):
-      let v = try: parseInt(p[8 .. ^1])
-        except ValueError: raise newException(ActionParseError, &"{name}: invalid feather: {p}")
+      var v: int
+      if not toInt(p[8 .. ^1], v):
+        raise newException(ActionParseError, &"{name}: invalid feather: {p}")
       if name == "mask": checkArg("mask", "feather", v)
       else: checkArg("confine", "feather", v)
       feather = v

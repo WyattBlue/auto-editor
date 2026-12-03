@@ -1,7 +1,7 @@
 import std/[options, os, parseutils, sequtils, strformat, strutils]
 import ./[about, action, cli, conductor, edit, ffmpeg, license, log]
 import ./cmds/[cache, desc, info, levels, subdump, whisper]
-import ./lib/[audioutil, escape, paths, suggest, term, text, tinyre]
+import ./lib/[audioutil, escape, numparse, paths, suggest, term, text, tinyre]
 import ./render/burnsubs
 import ./util/[color, parse, rational, timecode]
 from ./av import codecAlias
@@ -410,8 +410,7 @@ proc parseLabeledFlag(key: string): tuple[matched: bool, kind: CliOption, label:
     else: return (false, coNone, 0)
   let suffix = key[ci + 1 .. ^1]
   var n: int
-  let parsedLen = (try: parseInt(suffix, n) except ValueError: 0)
-  if suffix.len == 0 or parsedLen != suffix.len:
+  if not toInt(suffix, n):
     error &"Invalid label in {key}: expected an integer after ':'"
   if kind == coEdit and n == 0:
     error "--edit:0 is invalid (label 0 is reserved for silent; use --when:0 to act on silent sections)"

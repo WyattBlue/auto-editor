@@ -1,6 +1,6 @@
 import std/[os, strformat, strutils]
 import ../[av, cli, ffmpeg, log, transcribe]
-import ../lib/dnorm16
+import ../lib/[dnorm16, numparse]
 import ../util/parse
 import ./help
 when defined(macosx) or defined(windows) or
@@ -50,18 +50,13 @@ proc main*(cArgs: seq[string]) =
     of coOutput:
       output = key
     of coQueue:
-      queue = (
-        try: parseInt(key)
-        except ValueError: error &"Invalid --queue: {key}"
-      )
+      if not toInt(key, queue): error &"Invalid --queue: {key}"
       queueExplicit = true
     of coPrompt:
       prompt = key
     of coThreads:
-      let n = (
-        try: parseInt(key)
-        except ValueError: error &"Invalid --threads: {key}"
-      )
+      var n: int
+      if not toInt(key, n): error &"Invalid --threads: {key}"
       if n < 1 or n > 1024:
         error &"--threads must be in range [1, 1024], got: {key}"
       threads = n.cint

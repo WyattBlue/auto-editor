@@ -1,7 +1,7 @@
 import std/[algorithm, sequtils, strformat, strutils, tables]
 from std/math import classify, fcInf, fcNan, fcNegInf, round
 import ../[action, ffmpeg, log, timeline]
-import ../lib/[audioutil, paths]
+import ../lib/[audioutil, numparse, paths]
 import ../util/[color, rational, speedmap, xml]
 
 # Tags common in FCP7 XML, so the parsed tree can share their strings.
@@ -28,8 +28,7 @@ const maxFrames = 1'i64 shl 40
 
 proc xmlInt(node: XmlNode, lo = low(int64), hi = high(int64)): int64 =
   let s = node.innerText.strip()
-  result = try: parseBiggestInt(s)
-    except ValueError: error &"Invalid <{node.tag}> value: '{s}'"
+  if not toBiggestInt(s, result): error &"Invalid <{node.tag}> value: '{s}'"
   if result < lo or result > hi:
     error &"Invalid <{node.tag}> value: '{s}'"
 
@@ -48,10 +47,10 @@ func num(s: string): (bool, float) =
   case s.strip()
   of "TRUE": return (true, 1.0)
   of "FALSE": return (true, 0.0)
-  try:
-    let v = parseFloat(s.strip())
-    if v.classify in {fcNan, fcInf, fcNegInf}: (false, 0.0) else: (true, v)
-  except ValueError: (false, 0.0)
+  var v: float
+  if not toFloat(s.strip(), v) or v.classify in {fcNan, fcInf, fcNegInf}:
+    (false, 0.0)
+  else: (true, v)
 
 func readParam(parmNode: XmlNode): (string, seq[(float, float)]) =
   for c in parmNode:

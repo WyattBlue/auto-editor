@@ -1,7 +1,7 @@
-import std/[math, options, os, sequtils, strformat, strutils]
+import std/[math, options, os, sequtils, strformat]
 import ./[av, editexpr, editlexer, editparse, ffmpeg, log]
 import ./analyze/[audio, blackdetect, motion, subtitle]
-import ./lib/[audioutil, dnorm16, suggest, tinyre, wordre]
+import ./lib/[audioutil, dnorm16, numparse, suggest, tinyre, wordre]
 import ./util/[bar, parse, rational]
 
 type
@@ -74,27 +74,26 @@ proc orWithThreshold(result: var seq[bool], levels: seq[Unorm16], t: Unorm16) =
       result.add levels[i] >= t
 
 proc parseFloatInRange(val: string, min, max: float32): float32 {.raises: [AutoEditorError].} =
-  try:
-    result = parseFloat(val)
-  except ValueError:
+  var f: float
+  if not toFloat(val, f):
     error &"Invalid number: {val}"
+  result = f
   # `not (>= and <=)` instead of `< or >` so NaN is rejected too; it would
   # otherwise flow into unchecked float->int conversions downstream.
   if not (result >= min and result <= max):
     error &"value {result} is outside range [{min}, {max}]"
 
 proc parseNat(val: string): int32 =
-  let n = (
-    try: parseInt(val)
-    except ValueError: error &"Invalid natural: {val}"
-  )
+  var n: int
+  if not toInt(val, n): error &"Invalid natural: {val}"
   if n < 0 or n > high(int32).int: error &"Invalid natural: {val}"
   result = int32(n)
 
 proc parseStream(val: string): int16 =
   if val == "all":
     return -1
-  let n = (try: parseInt(val) except ValueError: error &"Invalid stream: {val}")
+  var n: int
+  if not toInt(val, n): error &"Invalid stream: {val}"
   if n > 1000 or n < 0: error &"Invalid stream: {val}"
   result = int16(n)
 

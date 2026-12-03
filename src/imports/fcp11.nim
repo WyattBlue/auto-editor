@@ -4,7 +4,7 @@
 
 import std/[algorithm, math, os, strformat, strutils, tables]
 import ../[action, av, log, timeline]
-import ../lib/[audioutil, lang, paths]
+import ../lib/[audioutil, lang, numparse, paths]
 import ../util/[color, rational, speedmap, xml]
 
 # Tags common in FCPXML, so the parsed tree can share their strings.
@@ -56,15 +56,14 @@ proc seconds(s, what: string): float64 =
   if s.len < 2 or s[^1] != 's':
     error &"Invalid {what} time: '{s}'"
   let body = s[0 ..< ^1]
-  try:
-    let slash = body.find('/')
-    if slash < 0:
-      return parseBiggestInt(body).float64
-    let den = parseBiggestInt(body[slash + 1 .. ^1])
-    if den <= 0: error &"Invalid {what} time: '{s}'"
-    return parseBiggestInt(body[0 ..< slash]).float64 / den.float64
-  except ValueError:
+  let slash = body.find('/')
+  var num, den: BiggestInt = 1
+  if slash < 0:
+    if not toBiggestInt(body, num): error &"Invalid {what} time: '{s}'"
+  elif not toBiggestInt(body[0 ..< slash], num) or
+      not toBiggestInt(body[slash + 1 .. ^1], den) or den <= 0:
     error &"Invalid {what} time: '{s}'"
+  num.float64 / den.float64
 
 proc attrSeconds(n: XmlNode, name: string, default = 0.0): float64 =
   let s = n.attr(name)
@@ -102,11 +101,7 @@ proc clipEffects(r: var Reader, n: XmlNode, inSecs: float64, dur: int64,
         let amount = c.attr("amount")
         if amount.endsWith("dB"):
           var db: float64
-          try:
-            db = parseFloat(amount[0 ..< ^2])
-          except ValueError:
-            error &"Invalid adjust-volume amount: '{amount}'"
-          if db.isNaN:
+          if not toFloat(amount[0 ..< ^2], db) or db.isNaN:
             error &"Invalid adjust-volume amount: '{amount}'"
           let gain = clamp(pow(10.0, db / 20.0), 0.0, 3.98109)
           if gain != 1.0:
@@ -245,9 +240,7 @@ proc readConnected(r: var Reader, parent: XmlNode, parentStart: int64) =
   for c in parent:
     if c.kind == xnElement and c.attr("lane") != "":
       var lane: int
-      try:
-        lane = parseInt(c.attr("lane"))
-      except ValueError:
+      if not toInt(c.attr("lane"), lane):
         error "Invalid lane: '" & c.attr("lane") & "'"
       if c.tag == "spine":
         r.dropped.inc "connected storyline"
@@ -312,9 +305,7 @@ proc parseSampleRate(s: string): cint =
   ## "48k", "44.1k", ...; 48000 when absent.
   if s == "": return 48000
   var rate: float64
-  try:
-    rate = parseFloat(s.strip(leading = false, chars = {'k'}))
-  except ValueError:
+  if not toFloat(s.strip(leading = false, chars = {'k'}), rate):
     error &"Invalid audioRate: '{s}'"
   let hz = round(rate * (if s.endsWith('k'): 1000.0 else: 1.0))
   # `not (a and b)` so NaN fails too.
@@ -345,21 +336,19 @@ proc fcp11ReadXml*(path: string, interner: var StringInterner): v3 =
 
   let fd = format.attr("frameDuration")
   let slash = fd.find('/')
-  let (fdNum, fdDen) =
-    try:
-      if fd.len > 1 and fd[^1] == 's' and slash > 0:
-        (parseInt(fd[0 ..< slash]), parseInt(fd[slash + 1 ..< ^1]))
-      else: (0, 0)
-    except ValueError: (0, 0)
-  if fdNum <= 0 or fdDen <= 0:
+  var fdNum, fdDen: int
+  if not (fd.len > 1 and fd[^1] == 's' and slash > 0 and
+      toInt(fd[0 ..< slash], fdNum) and toInt(fd[slash + 1 ..< ^1], fdDen)) or
+      fdNum <= 0 or fdDen <= 0:
     error &"Invalid frameDuration: '{fd}'"
   let g = gcd(fdNum, fdDen)
   if fdNum div g > high(cint) or fdDen div g > high(cint):
     error &"Invalid frameDuration: '{fd}'"
   r.tb = AVRational(num: cint(fdDen div g), den: cint(fdNum div g))
 
-  let w = (try: parseInt(format.attr("width")) except ValueError: 1920)
-  let h = (try: parseInt(format.attr("height")) except ValueError: 1080)
+  var w, h: int
+  if not toInt(format.attr("width"), w): w = 1920
+  if not toInt(format.attr("height"), h): h = 1080
   if w < 1 or w > high(int32) or h < 1 or h > high(int32):
     error &"Invalid format size: {w}x{h}"
 

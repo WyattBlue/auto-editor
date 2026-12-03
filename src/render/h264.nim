@@ -99,19 +99,16 @@ proc annexBToAvcC*(data: ptr uint8, size: int): seq[uint8] =
     result.add p
   if sps[0][1] notin [66'u8, 77, 88]:
     var r = rbspReader(sps[0], 4) # past the NAL header, profile and level
-    try:
-      discard r.ue # seq_parameter_set_id
-      let chroma = r.ue
-      if chroma == 3: discard r.bit
-      let lumaDepth = r.ue
-      let chromaDepth = r.ue
-      if chroma > 3 or lumaDepth > 7 or chromaDepth > 7:
-        return @[]
-      # no SPS extensions
-      result.add [0xfc'u8 or uint8(chroma), 0xf8'u8 or uint8(lumaDepth),
-        0xf8'u8 or uint8(chromaDepth), 0x00]
-    except ValueError:
+    discard r.ue # seq_parameter_set_id
+    let chroma = r.ue
+    if chroma == 3: discard r.bit
+    let lumaDepth = r.ue
+    let chromaDepth = r.ue
+    if r.failed or chroma > 3 or lumaDepth > 7 or chromaDepth > 7:
       return @[]
+    # no SPS extensions
+    result.add [0xfc'u8 or uint8(chroma), 0xf8'u8 or uint8(lumaDepth),
+      0xf8'u8 or uint8(chromaDepth), 0x00]
 
 proc annexBParameterSets*(data: ptr uint8, size: int): seq[uint8] =
   ## The SPS and PPS NAL units of an Annex B packet, still Annex B, or

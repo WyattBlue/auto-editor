@@ -148,6 +148,7 @@ proc encodeFormat*(encoder: ptr AVCodec, format: AVPixelFormat): AVPixelFormat =
 type BitReader* = object
   data*: seq[uint8]
   pos*: int
+  failed*: bool ## a read ran past the end or met a bad code; reads give 0
 
 func rbspReader*(nal: openArray[uint8], header: int): BitReader =
   ## Reads a NAL unit's payload, past its `header` bytes, without the
@@ -161,22 +162,25 @@ func rbspReader*(nal: openArray[uint8], header: int): BitReader =
       zeros = (if b == 0: zeros + 1 else: 0)
       result.data.add b
 
-proc bit*(r: var BitReader): int =
+func bit*(r: var BitReader): int =
   if r.pos >= r.data.len * 8:
-    raise newException(ValueError, "SPS ends early")
+    r.failed = true
+    return 0
   result = int((r.data[r.pos shr 3] shr (7 - (r.pos and 7))) and 1)
   inc r.pos
 
-proc bits*(r: var BitReader, n: int): int =
+func bits*(r: var BitReader, n: int): int =
   for _ in 0..<n:
     result = result shl 1 or r.bit
 
-proc ue*(r: var BitReader): int =
+func ue*(r: var BitReader): int =
+  ## An Exp-Golomb code.
   var zeros = 0
   while r.bit == 0:
     inc zeros
     if zeros > 31:
-      raise newException(ValueError, "bad Exp-Golomb code")
+      r.failed = true
+      return 0
   (1 shl zeros) - 1 + r.bits(zeros)
 
 # --- Annex B <-> four-byte-length NAL conversion, shared by H.264 and HEVC ---
