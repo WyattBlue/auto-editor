@@ -304,7 +304,7 @@ proc mediaRef(url: string, rate, availDur: float): JsonNode =
         "duration": rationalTime(rate, availDur),
         "start_time": rationalTime(rate, 0.0)
     },
-    "available_image_bounds": nil,
+    "available_image_bounds": newJNull(),
     "target_url": url
   }
   }
@@ -572,7 +572,7 @@ proc otioWrite*(name, output: string, tl: v3) =
         "OTIO_SCHEMA": "Track.1",
         "metadata": newJObject(),
         "name": "Video " & $videoTrackNum,
-        "source_range": nil,
+        "source_range": newJNull(),
         "effects": newJArray(),
         "markers": newJArray(),
         "enabled": true,
@@ -610,7 +610,7 @@ proc otioWrite*(name, output: string, tl: v3) =
         "NumberOfChannels": nbCh
       }}},
       "name": "Audio " & $(i + 1),
-      "source_range": nil,
+      "source_range": newJNull(),
       "effects": jarr(audioFaderEffect(), trackPanner()),
       "markers": newJArray(),
       "enabled": true,
@@ -632,7 +632,7 @@ proc otioWrite*(name, output: string, tl: v3) =
         "VideoResolution": {"height": height.int, "width": width.int}
     }},
     "name": name,
-    "source_range": nil,
+    "source_range": newJNull(),
     "effects": newJArray(),
     "markers": markerNodes(tl, rate),
     "enabled": true,
