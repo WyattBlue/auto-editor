@@ -83,6 +83,13 @@ proc pushIdx*(graph: Graph; idx: int; frame: ptr AVFrame) =
   if ret < 0:
     error &"Error pushing frame to graph source {idx}: {ret}"
 
+proc command*(graph: Graph, target, cmd, arg: string) =
+  ## Set a runtime option on the filters named or typed `target`.
+  let ret = avfilter_graph_send_command(graph.graph, target.cstring, cmd.cstring,
+    arg.cstring, nil, 0, 0)
+  if ret < 0:
+    error &"Could not send '{cmd}' to filter '{target}': {ret}"
+
 proc configure*(graph: Graph) =
   if graph.configured:
     return
