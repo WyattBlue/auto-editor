@@ -325,7 +325,7 @@ proc main*(args: seq[string]) =
   var fileInfo: JsonNode = %* {}
   for inputFile in inputFiles:
     try:
-      let formatCtx = av.openFormatCtx(inputFile.cstring)
+      let formatCtx = av.openFormatCtx(inputFile)
       let mediaInfo = initMediaInfo(formatCtx, inputFile)
       avformat_close_input(addr formatCtx)
 

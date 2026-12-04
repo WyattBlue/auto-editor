@@ -14,7 +14,7 @@ proc main*(args: seq[string]) =
   var formatContext: ptr AVFormatContext
   for inputFile in inputFiles:
     try:
-      formatContext = av.openFormatCtx(inputFile.cstring)
+      formatContext = av.openFormatCtx(inputFile)
     except IOError:
       formatContext = nil
 

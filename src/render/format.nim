@@ -349,7 +349,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
     if cache != nil:
       imageSourceCtx = cache.getContainer(tl.templateFile).formatContext
     else:
-      imageSourceCtx = av.openFormatCtx(tl.templateFile[].cstring)
+      imageSourceCtx = av.openFormatCtx(tl.templateFile[])
       ownsImageSourceCtx = true
 
     for i in 0 ..< imageSourceCtx.nb_streams:
