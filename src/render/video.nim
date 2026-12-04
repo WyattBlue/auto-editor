@@ -1009,7 +1009,8 @@ func scaledVideoResolution*(resolution: (int32, int32),
     max(int32(round(resolution[1].float64 * scale)) and not 1'i32, 2),
   )
 
-proc makeNewVideoFrames*(output: var OutputContainer, timeline: v3, args: mainArgs,
+proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
+    args: mainArgs,
     video: VideoSettings, myCache: MediaCache, startIndex = 0'i64,
     stop: ptr Atomic[bool] = nil, keep: VideoSources = nil):
     (ptr AVCodecContext, ptr AVStream, iterator(): (ptr AVFrame, int64)) =
@@ -1017,11 +1018,11 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: v3, args: mainAr
   ## call, freeing what it holds (a preview abandons a render this way).
   ## With `keep`, sources' decoders come from it and stay in it at the end,
   ## for the next render to pick up where this one left off.
-  # What this returns outlives the call, and capturing the timeline would
-  # copy it whole. It is borrowed instead: the caller keeps it alive and
-  # unmoved until done with the result.
-  let tlPtr = addr timeline
-  template tl: v3 = tlPtr[]
+  # What this returns outlives the call, and capturing a timeline would copy
+  # it whole. So it is borrowed, by a pointer the caller takes: the address of
+  # a `v3` parameter can be that of a temporary made for the call. The caller
+  # keeps the timeline alive and unmoved until done with the result.
+  template tl: v3 = timeline[]
 
   # One state object per source (decoders, seek bookkeeping, still/held frame
   # caches, loop accounting). Still-image sources (overlay logos/watermarks)

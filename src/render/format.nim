@@ -88,14 +88,14 @@ proc checkAudioCtx(ctx: ptr AVCodecContext, rate: cint) =
 
   error &"samplerate '{rate}' not allowed for {ctx.codec.name}."
 
-proc makePartialLosslessVideo(output: var OutputContainer, tl: v3, args: mainArgs,
+proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mainArgs,
     video: VideoSettings):
     tuple[stream: ptr AVStream, packets: iterator(): (ptr AVPacket, int64)] =
   let encoder = initCodec(video.codec)
   if encoder == nil:
     return
 
-  let (spans, keyframes) = output.partialLosslessPlan(tl, args, video, encoder.id)
+  let (spans, keyframes) = output.partialLosslessPlan(tl[], args, video, encoder.id)
   if spans.len == 0:
     return
 
@@ -208,11 +208,11 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   if renderVideo:
     (vOutStream, videoPacketIter) =
-      output.makePartialLosslessVideo(renderTl, args, video)
+      output.makePartialLosslessVideo(addr renderTl, args, video)
     partialLosslessVideo = vOutStream != nil
     if not partialLosslessVideo:
       (vEncCtx, vOutStream, videoFrameIter) =
-        makeNewVideoFrames(output, renderTl, args, video, cache)
+        makeNewVideoFrames(output, addr renderTl, args, video, cache)
 
   var audioStreams: seq[ptr AVStream] = @[]
   var audioEncoders: seq[ptr AVCodecContext] = @[]
@@ -248,7 +248,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
       audioEncoders.add(aEncCtx)
 
       let frameSize = if aEncCtx.frame_size > 0: aEncCtx.frame_size else: 1024
-      let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], renderTl,
+      let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], addr renderTl,
           frameSize, toSeq(0 ..< tl.a.len), audio.normalize, cache)
       audioFrameIters.add(audioFrameIter)
   elif includeAudio:
@@ -281,7 +281,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         audioEncoders.add(aEncCtx)
 
         let frameSize = if aEncCtx.frame_size > 0: aEncCtx.frame_size else: 1024
-        let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], renderTl,
+        let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], addr renderTl,
             frameSize, @[i], audio.normalize, cache)
         audioFrameIters.add(audioFrameIter)
 

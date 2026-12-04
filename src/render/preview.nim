@@ -138,14 +138,14 @@ proc openPreview*(args: sink mainArgs, startSeconds, scale: float64,
       if vids.len > 0: r.quarterTurns = quarterTurns(vids[0].codecpar)
     r.output = openWrite("preview.mkv")
     var stream: ptr AVStream
-    (r.encoder, stream, r.video) = makeNewVideoFrames(r.output, r.renderTl,
+    (r.encoder, stream, r.video) = makeNewVideoFrames(r.output, addr r.renderTl,
       r.args, video, r.cache, start, addr r.stop,
       if session != nil: session.sources else: nil)
     r.sar = r.encoder.sample_aspect_ratio
     r.hasVideo = true
   if withAudio and r.renderTl.a.anyIt(it.len > 0):
     let fromSample = audioSampleSpan(start, 0, r.renderTl.sr, tb).start
-    r.audio = makeAudioFrames(AV_SAMPLE_FMT_FLT, r.renderTl, 1024,
+    r.audio = makeAudioFrames(AV_SAMPLE_FMT_FLT, addr r.renderTl, 1024,
       toSeq(0 ..< r.renderTl.a.len), Norm(kind: nkNull), r.cache,
       fromSample, addr r.stop)
     r.audioAt = fromSample

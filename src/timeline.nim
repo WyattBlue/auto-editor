@@ -60,7 +60,7 @@ type
     kind*: TransitionKind
     alignment*: TransitionAlignment
 
-type v3* {.byref.} = object
+type v3* = object
   layout*: ref AVChannelLayout
   res*: (int32, int32)
   tb*: AVRational
