@@ -90,6 +90,19 @@ proc command*(graph: Graph, target, cmd, arg: string) =
   if ret < 0:
     error &"Could not send '{cmd}' to filter '{target}': {ret}"
 
+proc move*(graph: Graph; frame: ptr AVFrame; idx = 0) =
+  ## Hand `frame`'s picture to the buffer source at node index `idx`, leaving
+  ## `frame` empty for the caller to free. `push` gives the graph a second
+  ## reference, which makes a filter that writes in place copy the picture
+  ## first; this gives it the only one.
+  if not graph.configured:
+    error "Graph must be configured before pushing frames"
+  if frame == nil:
+    error "Frame shouldn't be nil here"
+  let ret = av_buffersrc_add_frame(graph.nodes[idx], frame)
+  if ret < 0:
+    error &"Error moving frame to graph source {idx}: {ret}"
+
 proc configure*(graph: Graph) =
   if graph.configured:
     return

@@ -892,6 +892,8 @@ proc avfilter_inout_free*(inout: ptr ptr AVFilterInOut) {.importc,
 # Buffer source/sink operations
 proc av_buffersrc_write_frame*(ctx: ptr AVFilterContext,
     frame: ptr AVFrame): cint {.importc, header: "<libavfilter/buffersrc.h>".}
+proc av_buffersrc_add_frame*(ctx: ptr AVFilterContext,
+    frame: ptr AVFrame): cint {.importc, header: "<libavfilter/buffersrc.h>".}
 proc av_buffersink_get_frame*(ctx: ptr AVFilterContext,
     frame: ptr AVFrame): cint {.importc, header: "<libavfilter/buffersink.h>".}
 proc av_buffersink_get_time_base*(ctx: ptr AVFilterContext): AVRational {.
