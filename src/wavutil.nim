@@ -208,7 +208,7 @@ proc transcodeAudio*(inputPath, outputPath: string, streamIndex: int32,
 
   let outputCtx: ptr AVFormatContext = nil
   ret = avformat_alloc_output_context2(addr outputCtx, nil, nil,
-      outputPath.cstring)
+      fileUrl(outputPath).cstring)
   if outputCtx == nil:
     error "Could not create output context"
 
@@ -265,7 +265,7 @@ proc transcodeAudio*(inputPath, outputPath: string, streamIndex: int32,
   outputStream.codecpar.codec_tag = 0
 
   if (outputCtx.oformat.flags and AVFMT_NOFILE) == 0:
-    if avio_open(addr outputCtx.pb, outputPath.cstring, AVIO_FLAG_WRITE) < 0:
+    if avio_open(addr outputCtx.pb, fileUrl(outputPath).cstring, AVIO_FLAG_WRITE) < 0:
       error &"Could not open output file '{outputPath}'"
 
   if avformat_write_header(outputCtx, nil) < 0:
