@@ -4,11 +4,11 @@ import ../lib/[aspect, lang]
 import ../util/rational
 import ./help
 
-proc genericTrack(lang: Lang, bitrate: int64) =
+func genericTrack(lang: Lang, bitrate: int64): string =
   if bitrate != 0:
-    echo &"     - bitrate: {bitrate}"
+    result.add &"     - bitrate: {bitrate}\n"
   if lang != ['u', 'n', 'd', '\0']:
-    echo &"     - lang: {lang}"
+    result.add &"     - lang: {lang}\n"
 
 func bt709(val: int): string =
   if val == 1:
@@ -24,102 +24,106 @@ func fourccToString(fourcc: uint32): string =
   buf[4] = '\0'
   return $cast[cstring](addr buf[0])
 
-proc printYamlInfo(fileInfo: MediaInfo) =
+proc yamlInfo(fileInfo: MediaInfo): string =
+  template line(s: string) =
+    result.add s
+    result.add '\n'
+
   let tb = recommendedTimebase(fileInfo)
-  echo &"{fileInfo.path}:\n - recommendedTimebase: {tb.num}/{tb.den}"
+  line &"{fileInfo.path}:\n - recommendedTimebase: {tb.num}/{tb.den}"
 
   if fileInfo.v.len > 0:
-    echo " - video:"
+    line " - video:"
   for track, v in fileInfo.v:
     let (ratioWidth, ratioHeight) = aspectRatio(v.width, v.height, v.sar.num, v.sar.den)
     var sar: AVRational
     discard av_reduce(addr sar.num, addr sar.den, v.sar.num, v.sar.den, high(int32))
 
-    echo &"   - track {track}:"
-    echo &"     - codec: {$avcodec_get_name(v.codecId)}"
-    echo &"     - fps: {v.avg_rate}"
-    echo &"     - resolution: {v.width}x{v.height}"
-    echo &"     - aspect ratio: {ratioWidth}:{ratioHeight}"
-    echo &"     - pixel aspect ratio: {sar}"
+    line &"   - track {track}:"
+    line &"     - codec: {$avcodec_get_name(v.codecId)}"
+    line &"     - fps: {v.avg_rate}"
+    line &"     - resolution: {v.width}x{v.height}"
+    line &"     - aspect ratio: {ratioWidth}:{ratioHeight}"
+    line &"     - pixel aspect ratio: {sar}"
     if v.duration != 0.0:
-      echo &"     - duration: {v.duration}"
-    echo &"     - pix fmt: {v.pix_fmt}"
+      line &"     - duration: {v.duration}"
+    line &"     - pix fmt: {v.pix_fmt}"
 
     if v.color_range == 1:
-      echo "     - color range: 1 (tv)"
+      line "     - color range: 1 (tv)"
     elif v.color_range == 2:
-      echo "     - color range: 2 (pc)"
+      line "     - color range: 2 (pc)"
     elif v.color_range != 0:
-      echo &"     - color range: {v.color_range}"
+      line &"     - color range: {v.color_range}"
 
     if v.color_space != 2:
-      echo &"     - color space: {v.color_space.bt709}"
+      line &"     - color space: {v.color_space.bt709}"
     if v.color_primaries != 2:
-      echo &"     - color primaries: {v.color_primaries.bt709}"
+      line &"     - color primaries: {v.color_primaries.bt709}"
     if v.color_transfer != 2:
-      echo &"     - color transfer: {v.color_transfer.bt709}"
-    echo &"     - timebase: {v.timebase}"
-    genericTrack(v.lang, v.bitrate)
+      line &"     - color transfer: {v.color_transfer.bt709}"
+    line &"     - timebase: {v.timebase}"
+    result.add genericTrack(v.lang, v.bitrate)
 
 
   if fileInfo.a.len > 0:
-    echo " - audio:"
+    line " - audio:"
   for track, a in fileInfo.a:
-    echo &"   - track {track}:"
-    echo &"     - codec: {$avcodec_get_name(a.codecId)}"
-    echo &"     - layout: {a.layout}"
-    echo &"     - samplerate: {a.samplerate}"
+    line &"   - track {track}:"
+    line &"     - codec: {$avcodec_get_name(a.codecId)}"
+    line &"     - layout: {a.layout}"
+    line &"     - samplerate: {a.samplerate}"
     if a.duration != 0.0:
-      echo &"     - duration: {a.duration}"
-    genericTrack(a.lang, a.bitrate)
+      line &"     - duration: {a.duration}"
+    result.add genericTrack(a.lang, a.bitrate)
 
   if fileInfo.s.len > 0:
-    echo " - subtitle:"
+    line " - subtitle:"
   for track, s in fileInfo.s:
-    echo &"   - track {track}:"
-    echo &"     - codec: {$avcodec_get_name(s.codecId)}"
-    genericTrack(s.lang, 0)
+    line &"   - track {track}:"
+    line &"     - codec: {$avcodec_get_name(s.codecId)}"
+    result.add genericTrack(s.lang, 0)
 
   if fileInfo.d.len > 0:
-    echo " - data:"
+    line " - data:"
   for track, d in fileInfo.d:
-    echo &"   - track {track}:"
-    echo &"     - codec: {$avcodec_get_name(d.codecId)} ({fourccToString(d.tag)})"
-    echo &"     - timecode: {d.timecode}"
+    line &"   - track {track}:"
+    line &"     - codec: {$avcodec_get_name(d.codecId)} ({fourccToString(d.tag)})"
+    line &"     - timecode: {d.timecode}"
 
   if fileInfo.i.len > 0:
-    echo " - image:"
+    line " - image:"
   for track, i in fileInfo.i:
     let (ratioWidth, ratioHeight) = aspectRatio(i.width, i.height, i.sar.num, i.sar.den)
     var sar: AVRational
     discard av_reduce(addr sar.num, addr sar.den, i.sar.num, i.sar.den, high(int32))
 
-    echo &"   - track {track}:"
-    echo &"     - codec: {$avcodec_get_name(i.codecId)}"
-    echo &"     - resolution: {i.width}x{i.height}"
-    echo &"     - aspect ratio: {ratioWidth}:{ratioHeight}"
-    echo &"     - pixel aspect ratio: {sar}"
-    echo &"     - pix fmt: {i.pix_fmt}"
+    line &"   - track {track}:"
+    line &"     - codec: {$avcodec_get_name(i.codecId)}"
+    line &"     - resolution: {i.width}x{i.height}"
+    line &"     - aspect ratio: {ratioWidth}:{ratioHeight}"
+    line &"     - pixel aspect ratio: {sar}"
+    line &"     - pix fmt: {i.pix_fmt}"
 
     if i.color_range == 1:
-      echo "     - color range: 1 (tv)"
+      line "     - color range: 1 (tv)"
     elif i.color_range == 2:
-      echo "     - color range: 2 (pc)"
+      line "     - color range: 2 (pc)"
     elif i.color_range != 0:
-      echo &"     - color range: {i.color_range}"
+      line &"     - color range: {i.color_range}"
 
     if i.color_space != 2:
-      echo &"     - color space: {i.color_space.bt709}"
+      line &"     - color space: {i.color_space.bt709}"
     if i.color_primaries != 2:
-      echo &"     - color primaries: {i.color_primaries.bt709}"
+      line &"     - color primaries: {i.color_primaries.bt709}"
     if i.color_transfer != 2:
-      echo &"     - color transfer: {i.color_transfer.bt709}"
-    genericTrack(i.lang, i.bitrate)
+      line &"     - color transfer: {i.color_transfer.bt709}"
+    result.add genericTrack(i.lang, i.bitrate)
 
-  echo " - container:"
+  line " - container:"
   if fileInfo.duration != 0.0:
-    echo &"   - duration: {fileInfo.duration}"
-  echo &"   - bitrate: {fileInfo.bitrate}"
+    line &"   - duration: {fileInfo.duration}"
+  line &"   - bitrate: {fileInfo.bitrate}"
 
 
 proc getJsonInfo(fileInfo: MediaInfo): JsonNode =
@@ -332,8 +336,7 @@ proc main*(args: seq[string]) =
       if isJson:
         fileInfo[inputFile] = getJsonInfo(mediaInfo)
       else:
-        printYamlInfo(mediaInfo)
-        echo ""
+        echo yamlInfo(mediaInfo)
     except IOError:
       if isJson:
         fileInfo[inputFile] = %* {"type": "invalid"}
