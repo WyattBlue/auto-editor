@@ -1,4 +1,4 @@
-import std/[json, strformat]
+import std/[json, strformat, tables]
 import ../[action, av, ffmpeg, log, media, timeline]
 import ../lib/[audioutil, lang]
 import ../util/[color, rational]
@@ -7,8 +7,13 @@ proc parseActionOrErr(val: string): Action {.raises: [AutoEditorError].} =
   try: parseAction(val)
   except ActionParseError as e: error e.msg
 
+type EffectMemo = Table[seq[string], uint32]
+  ## The group each list of effect strings in a timeline came to. A timeline
+  ## repeats a few lists across its clips, and parsing one costs far more
+  ## than looking it up.
+
 proc parseClip(node: JsonNode, interner: var StringInterner,
-    effects: var seq[Actions], index: var EffectIndex): Clip
+    effects: var seq[Actions], index: var EffectIndex, memo: var EffectMemo): Clip
     {.raises: [AutoEditorError].} =
   let srcNode = node{"src"}
   if srcNode != nil and srcNode.kind == JNull:
@@ -36,10 +41,16 @@ proc parseClip(node: JsonNode, interner: var StringInterner,
   result.stream = streamVal.int16
 
   var group = aNil
-  if node{"effects"} != nil and node{"effects"}.kind == JArray:
+  let effectsNode = node{"effects"}
+  if effectsNode != nil and effectsNode.kind == JArray:
+    var strs = newSeqOfCap[string](effectsNode.len)
+    for effectNode in effectsNode:
+      strs.add effectNode.getStr()
+    memo.withValue(strs, known):
+      result.effects = known[]
+      return
     var list: seq[Action]
-    for effectNode in node{"effects"}:
-      let effectStr = effectNode.getStr()
+    for effectStr in strs:
       if effectStr == "cut":
         group = aCut
         break
@@ -48,6 +59,9 @@ proc parseClip(node: JsonNode, interner: var StringInterner,
     if group.isEmpty:
       try: group = newActions(list)
       except ActionParseError: error "Too many actions"
+    result.effects = index.intern(effects, group)
+    memo[strs] = result.effects
+    return
 
   result.effects = index.intern(effects, group)
 
@@ -123,6 +137,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
 
   result.effects = @[]
   var effectIndex: EffectIndex
+  var effectMemo: EffectMemo
 
   let vNode = jsonNode{"v"}
   if vNode != nil and vNode.kind == JArray:
@@ -133,7 +148,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
         error "'v' layers must be non-empty arrays"
       var track: seq[Clip]
       for videoNode in trackNode:
-        track.add(parseClip(videoNode, interner, result.effects, effectIndex))
+        track.add(parseClip(videoNode, interner, result.effects, effectIndex, effectMemo))
       result.v.add track
 
   # Parse audio tracks
@@ -144,7 +159,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
         error "'a' layers must be non-empty arrays"
       var track: seq[Clip]
       for audioNode in trackNode:
-        track.add(parseClip(audioNode, interner, result.effects, effectIndex))
+        track.add(parseClip(audioNode, interner, result.effects, effectIndex, effectMemo))
       result.a.add track
 
   # Subtitle streams carried through the cuts, indexed like the sources'
@@ -156,7 +171,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
         error "'sidecar' layers must be non-empty arrays"
       var track: seq[Clip]
       for clipNode in trackNode:
-        track.add(parseClip(clipNode, interner, result.effects, effectIndex))
+        track.add(parseClip(clipNode, interner, result.effects, effectIndex, effectMemo))
       result.s.add track
 
   let cNode = jsonNode{"c"}

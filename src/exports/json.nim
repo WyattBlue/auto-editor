@@ -3,14 +3,21 @@ import ../[action, ffmpeg, log, timeline]
 import ../lib/lang
 import ../util/color
 
-func effectGroupToJson(actions: Actions): JsonNode {.raises: [].} =
-  if actions.isCut: return %["cut"]
-  var parts: seq[string]
-  for a in actions: parts.add $a
-  return %parts
+func effectGroupStrs(actions: Actions): seq[string] {.raises: [].} =
+  if actions.isCut: return @["cut"]
+  for a in actions: result.add $a
 
-func tracksToJson(tracks: seq[seq[Clip]],
-    effects: seq[Actions]): JsonNode {.raises: [].} =
+func effectGroupToJson(actions: Actions): JsonNode {.raises: [].} =
+  %effectGroupStrs(actions)
+
+type GroupStrs = seq[tuple[made: bool, strs: seq[string]]]
+  ## Each of a timeline's effect groups as written, once it has been asked
+  ## for. Clips share a few groups, and writing an action out costs far more
+  ## than making its JSON node from the text.
+
+func tracksToJson(tracks: seq[seq[Clip]], effects: seq[Actions],
+    written: var GroupStrs): JsonNode {.raises: [].} =
+  written.setLen(effects.len)
   result = newJArray()
   for track in tracks:
     var trackArray = newJArray()
@@ -25,7 +32,9 @@ func tracksToJson(tracks: seq[seq[Clip]],
       clipObj["stream"] = %clip.stream
       let effectGroup = effects[clip.effects]
       if not effectGroup.isEmpty:
-        clipObj["effects"] = effectGroupToJson(effectGroup)
+        if not written[clip.effects].made:
+          written[clip.effects] = (true, effectGroupStrs(effectGroup))
+        clipObj["effects"] = %written[clip.effects].strs
       trackArray.add(clipObj)
     result.add(trackArray)
 
@@ -83,6 +92,7 @@ func `%`(self: v2): JsonNode {.raises: [].} =
   }
 
 func `%`*(self: v3): JsonNode {.raises: [].} =
+  var written: GroupStrs
   result = %* {
     "version": "3",
     "templateFile": (if self.templateFile != nil: self.templateFile[] else: ""),
@@ -93,9 +103,9 @@ func `%`*(self: v3): JsonNode {.raises: [].} =
     "layout": $(self.layout),
     "langs": self.langs,
     "c": captionsToJson(self.c),
-    "v": tracksToJson(self.v, self.effects),
-    "a": tracksToJson(self.a, self.effects),
-    "sidecar": tracksToJson(self.s, self.effects),
+    "v": tracksToJson(self.v, self.effects, written),
+    "a": tracksToJson(self.a, self.effects, written),
+    "sidecar": tracksToJson(self.s, self.effects, written),
   }
   if self.markers.len > 0:
     result["markers"] = markersToJson(self.markers)
