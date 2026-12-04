@@ -38,8 +38,8 @@ jobs:
         run: brew install nim
       - name: Install Deps
         run: nimble install --depsOnly
-      - name: Check 32-bit
-        run: nim check --cpu:i386 --hints:off src/main.nim
+      - name: Lint
+        run: nimble lint
   fan:
     runs-on: ubuntu-latest
     steps:

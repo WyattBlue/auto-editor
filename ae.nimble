@@ -64,6 +64,10 @@ proc stripProgram(kind: CrossKind = native) =
 task test, "Run unit tests":
   exec "nim c -r tests/unit"
 
+task lint, "Check repo rules and the 32-bit build":
+  exec "nim r --hints:off --skipParentCfg:on --skipProjCfg:on scripts/lint.nim"
+  exec "nim check --cpu:i386 --hints:off src/main.nim"
+
 task make, "Export the project":
   exec "nim c -d:danger -d:flto --out:auto-editor src/main.nim"
   stripProgram()
