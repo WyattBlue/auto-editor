@@ -1576,7 +1576,7 @@ proc init*(key: var EdPublicKey, data: openArray[byte]): bool =
   ## Procedure returns ``true`` on success.
   let length = EdPublicKeySize
   if len(data) >= length:
-    copyMem(addr key.data[0], unsafeAddr data[0], length)
+    copyMem(addr key.data[0], addr data[0], length)
     result = true
 
 proc init*(sig: var EdSignature, data: openArray[byte]): bool =
@@ -1586,7 +1586,7 @@ proc init*(sig: var EdSignature, data: openArray[byte]): bool =
   ## Procedure returns ``true`` on success.
   let length = EdSignatureSize
   if len(data) >= length:
-    copyMem(addr sig.data[0], unsafeAddr data[0], length)
+    copyMem(addr sig.data[0], addr data[0], length)
     result = true
 
 proc init*(key: var EdPublicKey, data: string): bool =
