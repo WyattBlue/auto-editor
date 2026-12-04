@@ -941,13 +941,18 @@ proc loudnormOutToChunk(outF: ptr AVFrame, channels: int): seq[int16] =
   if not outF.toInt16(0, outF.nb_samples.int, result, 0, channels):
     error &"Unexpected output format from loudnorm: {outF.format}"
 
-proc makeAudioFrames*(fmt: AVSampleFormat, tl: v3, frameSize: int, layerIndices: seq[
+proc makeAudioFrames*(fmt: AVSampleFormat, timeline: v3, frameSize: int, layerIndices: seq[
     int], norm: Norm,
     cache: MediaCache = nil, fromSample = 0, stop: ptr Atomic[bool] = nil):
     iterator(): (ptr AVFrame, int64) =
   ## Samples from `fromSample` on (normalizing measures the whole timeline,
   ## so it needs 0). A set `stop` ends the iterator at its next call, freeing
   ## what it holds.
+  # What this returns outlives the call, and capturing the timeline would
+  # copy it whole. It is borrowed instead: the caller keeps it alive and
+  # unmoved until done with the result.
+  let tlPtr = addr timeline
+  template tl: v3 = tlPtr[]
 
   # Paths are interned, so a path's pointer names its getter without a copy.
   var samples: Table[(ptr string, int16), Getter]

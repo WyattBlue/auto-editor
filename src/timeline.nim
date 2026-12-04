@@ -60,7 +60,7 @@ type
     kind*: TransitionKind
     alignment*: TransitionAlignment
 
-type v3* = object
+type v3* {.byref.} = object
   layout*: ref AVChannelLayout
   res*: (int32, int32)
   tb*: AVRational
@@ -79,6 +79,16 @@ type v3* = object
   vt*: seq[seq[Transition]]
   at*: seq[seq[Transition]]
   windows*: seq[seq[TransitionWindow]] # per video track, set by bakeTransitions
+
+proc `=copy`*(dest: var v3, src: v3) {.error:
+  "a v3 is too big to copy implicitly: move it, borrow it, or `clone` it".}
+proc `=dup`*(src: v3): v3 {.error:
+  "a v3 is too big to copy implicitly: move it, borrow it, or `clone` it".}
+
+func clone*(tl: v3): v3 =
+  ## The one way to copy a timeline.
+  for dst, src in fields(result, tl):
+    dst = src
 
 func len*(self: v3): int64 {.raises: [].} =
   result = 0
@@ -785,7 +795,7 @@ proc bakeTransitions*(source: v3): v3 =
   ## Lower edit-point transitions for the native renderer to clip overlaps:
   ## audio crossfades as gain ramps, video transitions as `windows` the
   ## renderer blends. Exporters continue to consume the unmodified timeline.
-  result = source
+  result = source.clone
   var rampCache: Table[RampKey, uint32]
   var effectIndex: EffectIndex
 

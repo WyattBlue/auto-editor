@@ -101,7 +101,7 @@ proc trackEvents(tl: v3, track: TrackExport, reels: Table[ptr string, string],
   let plan = transitionPlan(track.clips, track.transitions)
   let order = (if track.video: 0 else: ord(track.channel))
 
-  proc sourceAt(clip: Clip, frame: int64): int64 =
+  template sourceAt(clip: Clip, frame: int64): int64 =
     ## The source frame a clip shows at timeline `frame`, which may lie just
     ## past its ends.
     let map = initSpeedMap(tl.effects[clip.effects])

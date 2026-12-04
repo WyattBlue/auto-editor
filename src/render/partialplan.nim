@@ -310,9 +310,15 @@ func holdsFrames(tb, frameTb: AVRational): bool =
   ## don't for 30 fps: a frame is 33 or 34 of them.
   (frameTb.num.int64 * tb.den.int64) mod (frameTb.den.int64 * tb.num.int64) == 0
 
-proc makePartialLossless*(output: var OutputContainer, tl: v3, video: VideoSettings,
+proc makePartialLossless*(output: var OutputContainer, timeline: v3,
+    video: VideoSettings,
     spans: seq[SmartSpan], keyframes: seq[int64], codecId: AVCodecID):
     (ptr AVStream, iterator(): (ptr AVPacket, int64)) =
+  # What this returns outlives the call, and capturing the timeline would
+  # copy it whole. It is borrowed instead: the caller keeps it alive and
+  # unmoved until done with the result.
+  let tlPtr = addr timeline
+  template tl: v3 = tlPtr[]
   let label = codecId.codecLabel
   let isNal = codecId.isNalCodec
   let sourcePath = tl.v[0][0].src[]
