@@ -143,6 +143,7 @@ proc main*(cArgs: seq[string]) =
       input.close()
 
   transcribe.run(readPacket, audioStream, model, language, translate, format,
-                 output, queue, threshold, prompt, threads, splitWords, isDebug)
+                 output, queue, threshold, prompt, threads, splitWords, isDebug,
+                 live = isMic)
   if isMic:
     stderr.writeLine("")

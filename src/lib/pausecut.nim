@@ -1,3 +1,23 @@
+type Piece* = tuple[at: int, start: int64]
+  ## A stretch of a segment: its samples from index `at` on were read from
+  ## the source starting at sample `start`.
+
+func sourceSample*(pieces: openArray[Piece], at: int64): int64 =
+  ## The source sample that sample `at` of a segment was read from, for a
+  ## segment whose silences were dropped. `pieces` is ordered by `at`.
+  result = at
+  for p in pieces:
+    if p.at > at: break
+    result = p.start + (at - p.at)
+
+func piecesFrom*(pieces: openArray[Piece], cut: int): seq[Piece] =
+  ## The pieces of what is left of a segment once its first `cut` samples
+  ## are taken off.
+  result = @[(at: 0, start: sourceSample(pieces, cut))]
+  for p in pieces:
+    if p.at > cut:
+      result.add (at: p.at - cut, start: p.start)
+
 func windowPeak(samples: openArray[float32], start, win: int): float32 =
   for i in start ..< min(start + win, samples.len):
     result = max(result, abs(samples[i]))
@@ -47,3 +67,9 @@ func quietestCut*(samples: openArray[float32], win: int,
       bestScore = score
       best = i
   best * win + win div 2
+
+func gaveUp*(textLen: int, ms: int64): bool =
+  ## Whether a cue of `textLen` bytes lasting `ms` holds too little text for
+  ## its length to be speech that was followed: a model that loses its place
+  ## closes the rest of a segment with one cue.
+  ms >= 10_000 and textLen.int64 * 1000 < ms * 2
