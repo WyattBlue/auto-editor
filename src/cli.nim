@@ -321,6 +321,7 @@ Apply audio normalizing (either ebu or peak). Applied right before rendering the
   OptDef(names: "-k, --license-key", c: cMis, datum: coKey,
     help: "Provide a license key, which activates certain features. " &
       "Use @FILE to read it from a license file (quote it in PowerShell)"),
+  OptDef(names: "--licence-key", c: cMis, datum: coKey, hidden: true),
   OptDef(names: "-V, -v, --version", c: cMis, kind: Flag, datum: coShowVersion,
     help: "Show info about this program or option"),
 ]
