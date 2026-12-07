@@ -132,6 +132,15 @@ proc packetIsCopyBoundary(codecId: AVCodecID, data: ptr uint8, size: int): bool 
   else:
     false
 
+proc announceHeader(packet: ptr AVPacket, record: openArray[uint8]) =
+  ## Have the MP4 muxer file this packet, and those after it, under a sample
+  ## entry holding `record`, an avcC or hvcC.
+  let data = av_packet_new_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA,
+    record.len.csize_t)
+  if data == nil:
+    error "Could not allocate a packet's header"
+  copyMem(data, addr record[0], record.len)
+
 proc codecLabel(codecId: AVCodecID): string =
   if codecId == ID_H264: "H.264" else: ($avcodec_get_name(codecId)).toUpperAscii
 
@@ -149,17 +158,28 @@ proc fillLeadingDts*(packets: openArray[ptr AVPacket], nextDts, frameDuration: i
     p.dts = last - (packets.len - i).int64 * frameDuration
 
 proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
-    codecId: AVCodecID): tuple[keyframes: seq[int64], sourceEnd: int64] =
+    codecId: AVCodecID):
+    tuple[keyframes: seq[int64], sourceEnd: int64, steady: bool] =
+  ## `steady` is whether every frame from the first to the last has one packet.
   let start = input.startPts(stream)
+  var frames: seq[int64]
   while av_read_frame(input.formatContext, input.packet) >= 0:
     let packet = input.packet
     if packet.stream_index == stream.index and packet.pts != AV_NOPTS_VALUE:
       let frame = frameAt(packet.pts - start, stream.time_base, fps)
       result.sourceEnd = max(result.sourceEnd, frame + 1)
+      frames.add frame
       if (packet.flags and AV_PKT_FLAG_KEY) != 0 and
           packetIsCopyBoundary(codecId, packet.data, packet.size.int):
         result.keyframes.add frame
     av_packet_unref(packet)
+
+  frames.sort()
+  result.steady = true
+  for i in 1 ..< frames.len:
+    if frames[i] != frames[i - 1] + 1:
+      result.steady = false
+      break
 
   result.keyframes.sort()
   var write = 0
@@ -196,6 +216,10 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   let formatName = $output.formatCtx.oformat.name
   if not codecId.supportsContainer(formatName):
     skip &"{formatName} can't hold a mix of copied and encoded packets"
+  # A fragmented file's one sample entry is written before any packet, and
+  # QuickTime stops decoding where HEVC from another encoder begins under it.
+  if codecId == ID_HEVC and output.streaming:
+    skip "a fragmented file can't describe both regions' HEVC"
   if tl.v.len != 1 or tl.v[0].len == 0:
     skip "the timeline isn't a single video layer"
 
@@ -238,7 +262,11 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   if stream.codecpar.field_order notin [0.cint, 1]:
     skip "the source is interlaced"
 
-  let (keyframes, sourceEnd) = scanGops(input, stream, tl.tb, codecId)
+  let (keyframes, sourceEnd, steady) = scanGops(input, stream, tl.tb, codecId)
+  # Matroska gives a variable frame rate's nominal rate as its average. Copied
+  # packets keep their own times, which then collide with re-encoded frames'.
+  if not steady:
+    skip "the source's frame rate varies"
   for clip in tl.v[0]:
     if clip.offset < 0 or clip.offset >= sourceEnd or
         clip.offset + clip.dur > sourceEnd + 1:
@@ -302,6 +330,9 @@ proc initPartialEncoder(video: VideoSettings, par: ptr AVCodecParameters,
   # Every run starts on a forced I frame, and one that reuses the encoder
   # has to be an IDR to be cut against copied GOPs.
   encoder.priv_data.setOpt("forced-idr", 1)
+  if codecId == ID_HEVC:
+    # As in a full render: QuickTime can't seek to an open GOP's leading frames.
+    encoder.priv_data.setOpt("x265-params", "log-level=error:open-gop=0")
   encoder.open()
   return encoder
 
@@ -371,12 +402,25 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     outputStream.codecpar.sample_aspect_ratio = sar
   outputStream.duration = av_rescale_q(tl.len, av_inv_q(tl.tb),
       outputStream.time_base)
-  if isNal and "matroska" notin $output.formatCtx.oformat.name:
-    # Mixed copied and re-encoded regions carry boundary parameter sets in-band.
-    # QuickTime's player expects the conventional avc1 sample entry for H.264;
-    # for HEVC, `hev1` permits in-band sets where `hvc1` requires them in hvcC.
+  let formatName = $output.formatCtx.oformat.name
+  if isNal and "matroska" notin formatName:
+    # QuickTime plays only `avc1` and `hvc1`, though the keyframes also carry
+    # their parameter sets in-band, which strictly is `avc3` and `hev1`.
     outputStream.codecpar.codec_tag =
-      if codecId == ID_H264: fourccToInt("avc1") else: fourccToInt("hev1")
+      if codecId == ID_H264: fourccToInt("avc1") else: fourccToInt("hvc1")
+  # In-band parameter sets are enough for most decoders. QuickTime's is set up
+  # from the sample entry, and takes a change of them in-band only when little
+  # else changes: not from x265's to VideoToolbox's. So each region also gets
+  # a sample entry of its own. A fragmented file's are written before any
+  # packet, and Matroska has only the one.
+  var sourceRecord: seq[uint8] = @[]
+  if isNal and formatName.isIsoBmff and not output.streaming and
+      outputStream.codecpar.extradata_size > 0 and
+      not isAnnexB(outputStream.codecpar.extradata,
+        outputStream.codecpar.extradata_size):
+    sourceRecord.setLen(outputStream.codecpar.extradata_size)
+    copyMem(addr sourceRecord[0], outputStream.codecpar.extradata,
+      sourceRecord.len)
   let sourceDelay = max(sourceStream.codecpar.video_delay, 0).int64
   templateInput.close()
 
@@ -435,6 +479,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     # stretch, that frame would be given minutes' worth of bits.
     var reuse = false
     var encodedParameterSets: seq[uint8] = @[]
+    var encodedRecord: seq[uint8] = @[]
     var encodedAnnexB = true
     var sent = 0'i64
     var received = 0'i64
@@ -444,9 +489,9 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     var encoded: Deque[(ptr AVPacket, int64)] # received, awaiting their turn
     var ready: Deque[(ptr AVPacket, int64)]
 
-    # Clone an encoder packet onto the output stream. The first packet of an
-    # encode run carries the encoder's parameter sets so a decoder can switch
-    # between copied and re-encoded regions.
+    # Clone an encoder packet onto the output stream. Every keyframe carries
+    # its parameter sets, the copied ones too: a player seeks to any of them,
+    # with the other region's sets, or only the sample entry's, in its decoder.
     template receive(encodedPacket: ptr AVPacket) =
       while recvRun + 1 < runStart.len and received >= runStart[recvRun + 1]:
         inc recvRun
@@ -472,8 +517,11 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
       outPacket.stream_index = outputStream.index
       if isNal:
         outPacket.normalizeLengthPrefixed(
-          if k == 0: encodedParameterSets else: noParameterSets, label,
-          encodedAnnexB)
+          if k == 0 or (outPacket.flags and AV_PKT_FLAG_KEY) != 0:
+            encodedParameterSets
+          else: noParameterSets, label, encodedAnnexB)
+        if k == 0 and sourceRecord.len > 0 and encodedRecord.len > 0:
+          outPacket.announceHeader(encodedRecord)
       let orderTs =
         if outPacket.dts != AV_NOPTS_VALUE: outPacket.dts
         else: outPacket.pts
@@ -589,6 +637,18 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
             # length-prefixed already.
             encodedAnnexB = encoder.extradata == nil or
               isAnnexB(encoder.extradata, encoder.extradata_size)
+            if encoder.extradata == nil or encoder.extradata_size <= 0:
+              encodedRecord = @[]
+            elif not encodedAnnexB:
+              encodedRecord.setLen(encoder.extradata_size)
+              copyMem(addr encodedRecord[0], encoder.extradata,
+                encodedRecord.len)
+            elif codecId == ID_H264:
+              encodedRecord = annexBToAvcC(encoder.extradata,
+                encoder.extradata_size)
+            else:
+              encodedRecord = annexBToHvcC(encoder.extradata,
+                encoder.extradata_size)
             let complete =
               if codecId == ID_H264: encodedParameterSets.len > 0
               else: encodedParameterSets.hasRequiredParameterSets
@@ -733,11 +793,13 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         if outPacket.dts != AV_NOPTS_VALUE: outPacket.dts += shift
         outPacket.time_base = stream.time_base
       outPacket.stream_index = outputStream.index
-      if isFirst and isNal:
+      if isNal and (isFirst or (outPacket.flags and AV_PKT_FLAG_KEY) != 0):
         outPacket.normalizeLengthPrefixed(sourceParameterSets, label,
           sourceAnnexB)
       elif sourceAnnexB:
         outPacket.normalizeLengthPrefixed(noParameterSets, label, true)
+      if isFirst and sourceRecord.len > 0:
+        outPacket.announceHeader(sourceRecord)
       av_packet_unref(sourcePacket)
       if codecId == ID_H264 and not sawDts and outPacket.dts == AV_NOPTS_VALUE:
         undated.add outPacket

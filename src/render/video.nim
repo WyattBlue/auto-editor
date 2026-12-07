@@ -1227,7 +1227,10 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   codec = encoderCtx.codec
 
   if codec.id == ID_HEVC:
-    encoderCtx.priv_data.setOpt("x265-params", "log-level=error")
+    # x265's keyframes are open-GOP by default: the frames shown just before
+    # one are stored after it and lean on the GOP before. QuickTime calls every
+    # keyframe a place to start, and fails to seek to those frames.
+    encoderCtx.priv_data.setOpt("x265-params", "log-level=error:open-gop=0")
   if codec.id == ID_VP9:
     # libvpx splits a frame among its threads by tile columns alone, a few
     # at most at HD sizes; row-mt lets them share the rows as well.

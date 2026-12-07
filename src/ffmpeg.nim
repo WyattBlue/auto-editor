@@ -548,6 +548,9 @@ proc av_packet_move_ref*(dst, src: ptr AVPacket) {.importc,
 proc av_get_bits_per_sample*(codec_id: AVCodecID): cint {.importc,
     header: "<libavcodec/avcodec.h>".}
 let AV_PKT_DATA_DISPLAYMATRIX* {.importc, header: "<libavcodec/packet.h>".}: cint
+let AV_PKT_DATA_NEW_EXTRADATA* {.importc, header: "<libavcodec/packet.h>".}: cint
+proc av_packet_new_side_data*(pkt: ptr AVPacket, kind: cint,
+  size: csize_t): ptr uint8 {.importc, header: "<libavcodec/packet.h>".}
 proc av_display_rotation_get*(matrix: ptr int32): cdouble {.importc,
     header: "<libavutil/display.h>".}
 proc av_packet_side_data_get*(sd: ptr AVPacketSideData, nb_sd: cint,

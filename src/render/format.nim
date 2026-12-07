@@ -591,6 +591,11 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
               break
           aEncCtx
 
+      if frameType == AVMEDIA_TYPE_VIDEO:
+        # A decoded frame still says what the source coded it as, which
+        # libx264 and libx265 take as an order: the source's keyframes and
+        # B-frames, against the encoder's own GOP. x265 crashes on the clash.
+        frame.pict_type = AV_PICTURE_TYPE_NONE
       for outPacket in encCtx.encode(frame, outPacket):
         outPacket.stream_index = outputStream.index
         av_packet_rescale_ts(outPacket, encCtx.time_base, outputStream.time_base)
