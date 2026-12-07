@@ -4,7 +4,8 @@
  -
 
 ## Features
- -
+ - Add `--intro-margin` and `--outro-margin`. They set how much to keep before the first loud section and after the last one, in place of `--margin` there.
+ - H.264 in mp4 and mov from libx264 marks the B frames a player can drop, which makes scrubbing smoother.
 
 ## Performance
  - Animated `brightness` and `opacity`, overlays, `mask`, `confine` and the keyers keep their filter graphs from frame to frame instead of building them per frame: effect-heavy timelines render 1.5x to 4x faster.
@@ -19,7 +20,6 @@
  - `whisper` no longer loses whole sentences with the Japanese parakeet model, which goes blank over a long segment or one with pauses in it. It now gets 8 second segments; other parakeet models keep 120.
  - A filename is taken as written. One with `%d` in it, like `shot%d.png`, was read as an image sequence, and one with a colon could be read as a protocol or fail to open. Both now work as inputs and outputs. A `%d` pattern no longer opens an image sequence.
  - `cache clean` reports a directory it can't remove instead of exiting quietly.
- - H.264 in mp4 and mov from libx264 marks the B frames a player can drop, which makes scrubbing smoother.
 
 ## Misc.
  - Now accepts a new type of license key that uses ML-DSA-65.
