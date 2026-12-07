@@ -1,1 +1,1 @@
-const version* = "31.11.1"
+const version* = "31.12.0"
