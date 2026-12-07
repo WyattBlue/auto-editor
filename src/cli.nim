@@ -176,10 +176,10 @@ When a segment is inactive (defined by --edit) do an action. The default action 
 Set sections near "loud" as "loud" too if section is less than LENGTH away. (default is "0.2s")"""),
   OptDef(names: "--intro-margin", c: cEdit, datum: coIntroMargin, metavar: "LENGTH",
       help: """
-Set how much to keep before the first "loud" section of the first input, in place of --margin. (default is --margin's first LENGTH)"""),
+Set how much to keep before the first "loud" section of each input, in place of --margin. (default is --margin's first LENGTH)"""),
   OptDef(names: "--outro-margin", c: cEdit, datum: coOutroMargin, metavar: "LENGTH",
       help: """
-Set how much to keep after the last "loud" section of the last input, in place of --margin. (default is --margin's second LENGTH)"""),
+Set how much to keep after the last "loud" section of each input, in place of --margin. (default is --margin's second LENGTH)"""),
   OptDef(names: "-s, --smooth", c: cEdit, datum: coSmooth, metavar: "MINCUT[,MINCLIP?]",
       help: """
 Make sections 'smoother' by applying minimum cut and minimum clip rules. (default is 0.2s,0.1s)

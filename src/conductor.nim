@@ -578,9 +578,9 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
 
         # These go after smoothing so they land on a clip that survives it, not on
         # a blip minclip removes.
-        if i == 0 and args.introMargin.isSome:
+        if args.introMargin.isSome:
           mutIntroMargin(active, sound, toTb(args.introMargin.get, tbf))
-        if i == args.inputs.high and args.outroMargin.isSome:
+        if args.outroMargin.isSome:
           mutOutroMargin(active, sound, toTb(args.outroMargin.get, tbf))
 
         for i in 0 ..< labels.len:
