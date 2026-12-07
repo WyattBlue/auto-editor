@@ -93,6 +93,12 @@ proc parseTwoLengths(val, opt: string): (TimeSpec, TimeSpec) =
     error "Invalid number: 'start'"
   return (parseTime(vals[0]), parseTime(vals[1]))
 
+proc parseLength(val, opt: string): TimeSpec =
+  let val = val.strip()
+  if val == "end" or val == "start":
+    error &"{opt}: Invalid number: '{val}'"
+  return parseTime(val)
+
 proc parseTransition(val: string): (TransitionKind, TimeSpec, TimeSpec) =
   result[2] = millis(1000) # default minimum cut
   let parts = val.split(':')
@@ -438,8 +444,8 @@ proc setLabeledEdit(args: var mainArgs, label: int, expr: EditExpr) =
   args.labeledEdits.add (label: label, expr: expr)
 
 const mainArgumentOptions = {
-  coEdit, coWhenActive, coWhenInactive, coMargin, coSmooth, coTransition,
-  coOutput, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
+  coEdit, coWhenActive, coWhenInactive, coMargin, coIntroMargin, coOutroMargin,
+  coSmooth, coTransition, coOutput, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
   coVideoSpeed, coExport, coFrameRate, coSampleRate, coResolution, coBackground,
   coYtDlpLocation, coOutputFormat, coYtDlpExtras, coProgress, coVcodec,
   coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coScale, coFont, coAcodec,
@@ -632,6 +638,10 @@ judge making cuts.
         error &"{key} is not a choice for --progress\nchoices are:\n  modern, classic, ascii, machine, none"
     of coMargin:
       args.margin = parseTwoLengths(key, expectingKey)
+    of coIntroMargin:
+      args.introMargin = some(parseLength(key, expectingKey))
+    of coOutroMargin:
+      args.outroMargin = some(parseLength(key, expectingKey))
     of coSmooth:
       args.smooth = parseTwoLengths(key, expectingKey)
     of coTransition:

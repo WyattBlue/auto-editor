@@ -168,6 +168,8 @@ type mainArgs* = object
 
   # Editing Options
   margin*: (TimeSpec, TimeSpec) = (millis(200), millis(200))
+  introMargin*: Option[TimeSpec]
+  outroMargin*: Option[TimeSpec]
   smooth*: (TimeSpec, TimeSpec) = (millis(200), millis(100))
   edit*: EditExpr = edit(audioMethod())
   whenInactive*: Actions = aCut

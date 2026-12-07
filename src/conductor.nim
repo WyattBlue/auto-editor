@@ -572,8 +572,16 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
         for i in 0 ..< labels.len:
           active[i] = labels[i] != 0'u8
 
+        let sound = active
         mutMargin(active, startMargin, endMargin)
         smoothing(active, mincut, minclip)
+
+        # These go after smoothing so they land on a clip that survives it, not on
+        # a blip minclip removes.
+        if i == 0 and args.introMargin.isSome:
+          mutIntroMargin(active, sound, toTb(args.introMargin.get, tbf))
+        if i == args.inputs.high and args.outroMargin.isSome:
+          mutOutroMargin(active, sound, toTb(args.outroMargin.get, tbf))
 
         for i in 0 ..< labels.len:
           if not active[i]:

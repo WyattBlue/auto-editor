@@ -39,7 +39,7 @@ type CliOption* = enum
   coNone, coIsDebug, coSplitWords, coLanguage, coFormat, coOutput, coTranslate, coQueue,
     coPrompt, coThreads, coThreshold, coIsJson, coEncoders, coDecoders, coCodecs, coEdit,
     coTimebase, coDisplay, coNoCache, coAsJson, coShell, coWhenActive, coWhenInactive, coMargin,
-    coSmooth, coTransition, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
+    coIntroMargin, coOutroMargin, coSmooth, coTransition, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
     coVideoSpeed, coPremiere, coResolve, coFinalCutPro, coShotcut, coKdenlive, coExport,
     coFrameRate, coSampleRate, coResolution, coBackground, coYtDlpLocation,
     coOutputFormat, coYtDlpExtras, coProgress, coQuiet, coPreview, coVn, coAn, coSn,
@@ -174,6 +174,12 @@ When a segment is inactive (defined by --edit) do an action. The default action 
   OptDef(names: "-m, --margin", c: cEdit, datum: coMargin, metavar: "LENGTH[,LENGTH?]",
       help: """
 Set sections near "loud" as "loud" too if section is less than LENGTH away. (default is "0.2s")"""),
+  OptDef(names: "--intro-margin", c: cEdit, datum: coIntroMargin, metavar: "LENGTH",
+      help: """
+Set how much to keep before the first "loud" section of the first input, in place of --margin. (default is --margin's first LENGTH)"""),
+  OptDef(names: "--outro-margin", c: cEdit, datum: coOutroMargin, metavar: "LENGTH",
+      help: """
+Set how much to keep after the last "loud" section of the last input, in place of --margin. (default is --margin's second LENGTH)"""),
   OptDef(names: "-s, --smooth", c: cEdit, datum: coSmooth, metavar: "MINCUT[,MINCLIP?]",
       help: """
 Make sections 'smoother' by applying minimum cut and minimum clip rules. (default is 0.2s,0.1s)
