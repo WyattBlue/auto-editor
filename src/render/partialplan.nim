@@ -411,10 +411,10 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
   # In-band parameter sets are enough for most decoders. QuickTime's is set up
   # from the sample entry, and takes a change of them in-band only when little
   # else changes: not from x265's to VideoToolbox's. So each region also gets
-  # a sample entry of its own. A fragmented file's are written before any
-  # packet, and Matroska has only the one.
+  # a sample entry of its own. Matroska has only the one, and a fragmented
+  # file's are written before any packet, so there the muxer drops these.
   var sourceRecord: seq[uint8] = @[]
-  if isNal and formatName.isIsoBmff and not output.streaming and
+  if isNal and formatName.isIsoBmff and
       outputStream.codecpar.extradata_size > 0 and
       not isAnnexB(outputStream.codecpar.extradata,
         outputStream.codecpar.extradata_size):
