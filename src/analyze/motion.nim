@@ -1,4 +1,4 @@
-import std/[math, options, strformat]
+import std/[atomics, cpuinfo, locks, math, options, strformat, typedthreads]
 
 when defined(emscripten) or defined(amd64) or defined(i386):
   import std/bitops
@@ -62,11 +62,15 @@ proc countDifferentPixels(a, b: ptr UncheckedArray[uint8], len: int): int32 =
     result += int32(ord(a[i] != b[i]))
     inc i
 
-type VideoProcessor* = object
-  formatCtx*: ptr AVFormatContext
-  codecCtx*: ptr AVCodecContext
-  tb*: AVRational
-  videoIndex*: cint
+type
+  VideoProcessor* = object
+    formatCtx*: ptr AVFormatContext
+    codecCtx*: ptr AVCodecContext
+    tb*: AVRational
+    videoIndex*: cint
+
+  CropRect = object
+    x, y, w, h: cint
 
 proc createFilterGraph(timeBase: AVRational, pixFmtName: string,
     width, height: cint, filter: string): (ptr AVFilterGraph,
@@ -128,69 +132,115 @@ proc createFilterGraph(timeBase: AVRational, pixFmtName: string,
 
   return (filterGraph, bufferSrc, bufferSink)
 
-iterator videoPipeline*(processor: VideoProcessor, filter: string,
-    crop: tuple[x, y, w, h: cint] = (0.cint, 0.cint, 0.cint, 0.cint)): ptr AVFrame =
-  ## Decode and run each frame through `filter`, after cropping it to `crop`
-  ## when `crop.w` is set.
-  var packet = av_packet_alloc()
-  var frame = av_frame_alloc()
-  var filteredFrame = av_frame_alloc()
-  var ret: cint
-
-  if packet == nil or frame == nil or filteredFrame == nil:
-    error "Could not allocate packet/frame"
-
-  defer:
-    av_packet_free(addr packet)
-    av_frame_free(addr frame)
-    av_frame_free(addr filteredFrame)
-    if processor.codecCtx != nil:
-      avcodec_free_context(addr processor.codecCtx)
-
-  let timeBase = processor.tb
-
+func pipelineFormat(processor: VideoProcessor,
+    crop: CropRect): AVPixelFormat =
+  ## The format a `FramePump`'s frames come in.
   # Cropping moves data pointers, which can't land mid-byte, so FFmpeg skips
   # the left and top crop for 1-bit formats. Those frames go to gray first.
-  let toGray = crop.w > 0 and processor.codecCtx.pix_fmt.isBitstream
-  let pixelFormat = (if toGray: AV_PIX_FMT_GRAY8 else: processor.codecCtx.pix_fmt)
+  if crop.w > 0 and processor.codecCtx.pix_fmt.isBitstream: AV_PIX_FMT_GRAY8
+  else: processor.codecCtx.pix_fmt
+
+proc pipelineGraph(processor: VideoProcessor, crop: CropRect,
+    filter: string): (ptr AVFilterGraph, ptr AVFilterContext,
+    ptr AVFilterContext) =
+  let pixelFormat = processor.pipelineFormat(crop)
   let pixFmtName = $pixelFormat
   if pixFmtName == "":
     error &"Could not get pixel format name for format: {ord(pixelFormat)}"
+  if crop.w > 0:
+    createFilterGraph(processor.tb, pixFmtName, crop.w, crop.h, filter)
+  else:
+    createFilterGraph(processor.tb, pixFmtName, processor.codecCtx.width,
+      processor.codecCtx.height, filter)
 
-  var graySws: ptr SwsContext = nil
-  var grayFrame: ptr AVFrame = nil
-  if toGray:
-    graySws = sws_alloc_context()
-    grayFrame = av_frame_alloc()
-    if graySws == nil or grayFrame == nil:
+type FramePump = object
+  ## Pulls a stream's decoded frames one at a time, cropped to `crop` when
+  ## `crop.w` is set.
+  processor: VideoProcessor
+  crop: CropRect
+  packet: ptr AVPacket
+  frame: ptr AVFrame ## the frame `next` got; the caller may move it out
+  graySws: ptr SwsContext
+  grayFrame: ptr AVFrame
+  untag, receiving, flushing: bool
+
+proc open(pump: var FramePump, processor: VideoProcessor, crop: CropRect) =
+  pump.processor = processor
+  pump.crop = crop
+  pump.packet = av_packet_alloc()
+  pump.frame = av_frame_alloc()
+  if pump.packet == nil or pump.frame == nil:
+    error "Could not allocate packet/frame"
+
+  let pixelFormat = processor.pipelineFormat(crop)
+  if pixelFormat != processor.codecCtx.pix_fmt:
+    pump.graySws = sws_alloc_context()
+    pump.grayFrame = av_frame_alloc()
+    if pump.graySws == nil or pump.grayFrame == nil:
       error "Could not allocate gray conversion"
-  defer:
-    sws_free_context(addr graySws)
-    av_frame_free(addr grayFrame)
 
   # Gray is the luma plane, but swscale converts YUV tagged with a color matrix
   # to gray through RGB, since gray has none. Untagged, it reads luma directly
   # at a fraction of the cost.
-  let untag = not pixelFormat.isRgb
+  pump.untag = not pixelFormat.isRgb
 
-  let (filterGraph, bufferSrc, bufferSink) =
-    if crop.w > 0:
-      createFilterGraph(timeBase, pixFmtName, crop.w, crop.h, filter)
+proc close(pump: var FramePump) =
+  av_packet_free(addr pump.packet)
+  av_frame_free(addr pump.frame)
+  sws_free_context(addr pump.graySws)
+  av_frame_free(addr pump.grayFrame)
+  if pump.processor.codecCtx != nil:
+    avcodec_free_context(addr pump.processor.codecCtx)
+
+proc next(pump: var FramePump): bool =
+  ## Put the next frame in `pump.frame`; false once the stream is over.
+  let frame = pump.frame
+  let codecCtx = pump.processor.codecCtx
+  av_frame_unref(frame)
+  # A packet's frames are received until the decoder wants more; then the
+  # next packet is read.
+  while true:
+    if pump.flushing:
+      if avcodec_receive_frame(codecCtx, frame) < 0:
+        return false
+    elif pump.receiving:
+      let ret = avcodec_receive_frame(codecCtx, frame)
+      if ret == AVERROR_EAGAIN or ret == AVERROR_EOF:
+        pump.receiving = false
+        continue
+      elif ret < 0:
+        noteDecodeError &"Error receiving frame from decoder: {av_err2str(ret)}"
+        pump.receiving = false
+        continue
     else:
-      createFilterGraph(timeBase, pixFmtName, processor.codecCtx.width,
-        processor.codecCtx.height, filter)
+      if av_read_frame(pump.processor.formatCtx, pump.packet) < 0:
+        discard avcodec_send_packet(codecCtx, nil)
+        pump.flushing = true
+        continue
+      if pump.packet.stream_index == pump.processor.videoIndex:
+        let ret = avcodec_send_packet(codecCtx, pump.packet)
+        if ret < 0 and ret != AVERROR_EAGAIN:
+          noteDecodeError &"Error sending packet to decoder: {av_err2str(ret)}"
+        pump.receiving = ret >= 0
+      av_packet_unref(pump.packet)
+      continue
 
-  template prepareFrame() =
-    if toGray:
+    frame.pts = bestPts(frame)
+    if frame.pts == AV_NOPTS_VALUE:
+      continue
+
+    if pump.grayFrame != nil:
+      let grayFrame = pump.grayFrame
       av_frame_unref(grayFrame)
       grayFrame.format = AV_PIX_FMT_GRAY8.cint
       grayFrame.width = frame.width
       grayFrame.height = frame.height
-      if sws_scale_frame(graySws, grayFrame, frame) < 0:
+      if sws_scale_frame(pump.graySws, grayFrame, frame) < 0:
         error "Could not convert frame to gray"
       grayFrame.pts = frame.pts
       av_frame_unref(frame)
       av_frame_move_ref(frame, grayFrame)
+    let crop = pump.crop
     if crop.w > 0:
       # Clamp to this frame: the stream can change resolution mid-way.
       let cw = min(crop.w, frame.width)
@@ -198,63 +248,137 @@ iterator videoPipeline*(processor: VideoProcessor, filter: string,
       let cx = min(crop.x, frame.width - cw)
       let cy = min(crop.y, frame.height - ch)
       cropView(frame, cx, cy, frame.width - cw - cx, frame.height - ch - cy)
-    if untag:
+    if pump.untag:
       frame.colorspace = AVColorSpace(2) # AVCOL_SPC_UNSPECIFIED
+    return true
 
-  defer:
-    if filterGraph != nil:
-      avfilter_graph_free(addr filterGraph)
+iterator videoPipeline*(processor: VideoProcessor, filter: string): ptr AVFrame =
+  ## Decode and run each frame through `filter`.
+  var filteredFrame = av_frame_alloc()
+  if filteredFrame == nil:
+    error "Could not allocate packet/frame"
+  defer: av_frame_free(addr filteredFrame)
 
-  # A packet's frames are received until the decoder wants more or the
-  # filter holds a frame back; then the next packet is read.
-  var receiving, flushing = false
-  while true:
-    if flushing:
-      if avcodec_receive_frame(processor.codecCtx, frame) < 0:
-        break
-      frame.pts = bestPts(frame)
-      if frame.pts == AV_NOPTS_VALUE:
-        continue
-      prepareFrame()
-      if av_buffersrc_write_frame(bufferSrc, frame) < 0 or
-          av_buffersink_get_frame(bufferSink, filteredFrame) < 0:
-        continue
-    elif receiving:
-      ret = avcodec_receive_frame(processor.codecCtx, frame)
-      if ret == AVERROR_EAGAIN or ret == AVERROR_EOF:
-        receiving = false
-        continue
-      elif ret < 0:
-        noteDecodeError &"Error receiving frame from decoder: {av_err2str(ret)}"
-        receiving = false
-        continue
+  var pump: FramePump
+  pump.open(processor, CropRect())
+  defer: pump.close()
 
-      frame.pts = bestPts(frame)
-      if frame.pts == AV_NOPTS_VALUE:
-        continue
+  var (filterGraph, bufferSrc, bufferSink) =
+    processor.pipelineGraph(CropRect(), filter)
+  defer: avfilter_graph_free(addr filterGraph)
 
-      prepareFrame()
-      if av_buffersrc_write_frame(bufferSrc, frame) < 0:
-        error "Error adding frame to filter"
-
-      if av_buffersink_get_frame(bufferSink, filteredFrame) < 0:
-        receiving = false
-        continue
-    else:
-      if av_read_frame(processor.formatCtx, packet) < 0:
-        discard avcodec_send_packet(processor.codecCtx, nil)
-        flushing = true
-        continue
-      if packet.stream_index == processor.videoIndex:
-        ret = avcodec_send_packet(processor.codecCtx, packet)
-        if ret < 0 and ret != AVERROR_EAGAIN:
-          noteDecodeError &"Error sending packet to decoder: {av_err2str(ret)}"
-        receiving = ret >= 0
-      av_packet_unref(packet)
+  while pump.next():
+    if av_buffersrc_write_frame(bufferSrc, pump.frame) < 0:
+      if pump.flushing: continue
+      error "Error adding frame to filter"
+    if av_buffersink_get_frame(bufferSink, filteredFrame) < 0:
       continue
-
     yield filteredFrame
     av_frame_unref(filteredFrame)
+
+# Scaling and blurring a frame costs more than decoding it and FFmpeg does
+# both on one thread, so decoded frames are filtered a batch at a time, each
+# thread running its own copy of the graph.
+const maxFilterThreads = 8
+
+type
+  FilterSlot = object
+    src, dst: ptr AVFrame
+    strict: bool ## `src` failing to enter the graph is an error
+    entered: bool ## the graph took `src`
+    ok: bool ## `dst` holds the filtered `src`
+
+  FilterPool = object
+    lock: Lock
+    wake, done: Cond
+    gen, busy, helpers, count: int
+    quit: bool
+    next: Atomic[int]
+    slots: array[maxFilterThreads, FilterSlot]
+    graphs: array[maxFilterThreads, ptr AVFilterGraph]
+    srcs, sinks: array[maxFilterThreads, ptr AVFilterContext]
+    threads: array[maxFilterThreads - 1, Thread[(ptr FilterPool, int)]]
+
+proc drain(pool: ptr FilterPool, id: int) =
+  while true:
+    let i = pool.next.fetchAdd(1, moRelaxed)
+    if i >= pool.count: break
+    let slot = addr pool.slots[i]
+    slot.entered = av_buffersrc_write_frame(pool.srcs[id], slot.src) >= 0
+    slot.ok = slot.entered and
+      av_buffersink_get_frame(pool.sinks[id], slot.dst) >= 0
+    av_frame_unref(slot.src)
+
+proc filterHelper(arg: (ptr FilterPool, int)) {.thread.} =
+  let (pool, id) = arg
+  var seen = 0
+  while true:
+    acquire(pool.lock)
+    while pool.gen == seen and not pool.quit: wait(pool.wake, pool.lock)
+    seen = pool.gen
+    let quit = pool.quit
+    release(pool.lock)
+    if quit: break
+    drain(pool, id)
+    acquire(pool.lock)
+    dec pool.busy
+    if pool.busy == 0: signal(pool.done)
+    release(pool.lock)
+
+proc open(pool: var FilterPool, processor: VideoProcessor,
+    crop: CropRect, filter: string) =
+  initLock(pool.lock)
+  initCond(pool.wake)
+  initCond(pool.done)
+  # On wasm each thread start takes a worker from a pool sized to the core
+  # count, which FFmpeg's threads also draw from.
+  pool.helpers =
+    when defined(emscripten): 0
+    else: clamp(countProcessors(), 1, maxFilterThreads) - 1
+  for i in 0 .. pool.helpers:
+    (pool.graphs[i], pool.srcs[i], pool.sinks[i]) =
+      processor.pipelineGraph(crop, filter)
+  for slot in pool.slots.mitems:
+    slot.src = av_frame_alloc()
+    slot.dst = av_frame_alloc()
+    if slot.src == nil or slot.dst == nil:
+      error "Could not allocate packet/frame"
+  for i in 0 ..< pool.helpers:
+    createThread(pool.threads[i], filterHelper, (addr pool, i + 1))
+
+proc run(pool: var FilterPool, count: int) =
+  ## Filter the first `count` slots, each `src` into its `dst`.
+  pool.count = count
+  pool.next.store(0)
+  if pool.helpers > 0:
+    acquire(pool.lock)
+    pool.busy = pool.helpers
+    inc pool.gen
+    broadcast(pool.wake)
+    release(pool.lock)
+  drain(addr pool, 0)
+  if pool.helpers > 0:
+    acquire(pool.lock)
+    while pool.busy > 0: wait(pool.done, pool.lock)
+    release(pool.lock)
+
+proc close(pool: var FilterPool) =
+  if pool.helpers > 0:
+    acquire(pool.lock)
+    pool.quit = true
+    broadcast(pool.wake)
+    release(pool.lock)
+    for i in 0 ..< pool.helpers:
+      joinThread(pool.threads[i])
+  for slot in pool.slots.mitems:
+    av_frame_free(addr slot.src)
+    av_frame_free(addr slot.dst)
+  for i in 0 .. pool.helpers:
+    if pool.graphs[i] != nil:
+      avfilter_graph_free(addr pool.graphs[i])
+  deinitCond(pool.wake)
+  deinitCond(pool.done)
+  deinitLock(pool.lock)
 
 iterator motionness*(processor: var VideoProcessor, width, blur: int32,
     rect: Unorm24x4): Unorm16 =
@@ -281,7 +405,7 @@ iterator motionness*(processor: var VideoProcessor, width, blur: int32,
   let filter =
     if blur == 0: &"scale={width}:-1,format=gray"
     else: &"scale={width}:-1,format=gray,gblur=sigma={blur}"
-  let crop =
+  let crop: CropRect =
     if x != 0.0 or y != 0.0 or w != 1.0 or h != 1.0:
       # Crop before scaling so the analyzed region gets the full `width` resolution.
       let iw = processor.codecCtx.width
@@ -296,50 +420,72 @@ iterator motionness*(processor: var VideoProcessor, width, blur: int32,
       let cx = clamp(int32(round(iw.float32 * x)), 0'i32, iw - cw)
       let cy = clamp(int32(round(ih.float32 * y)), 0'i32, ih - ch)
       # Snap to the chroma subsampling so chroma stays lined up with luma.
-      (cx and hmask, cy and vmask, max(cw and hmask, 1), max(ch and vmask, 1))
+      CropRect(x: cx and hmask, y: cy and vmask, w: max(cw and hmask, 1),
+        h: max(ch and vmask, 1))
     else:
-      (0.cint, 0.cint, 0.cint, 0.cint)
+      CropRect()
   let videoStream = processor.formatCtx.streams[processor.videoIndex]
   let startPts = processor.formatCtx.startPts(videoStream)
-  for filteredFrame in processor.videoPipeline(filter, crop):
-    let frameTime = ((filteredFrame.pts - startPts) * videoStream.time_base).float64
-    let index = round(frameTime * processor.tb.float64).int64
+  var pump: FramePump
+  pump.open(processor, crop)
+  defer: pump.close()
+  var pool: FilterPool
+  pool.open(processor, crop, filter)
+  defer: pool.close()
 
-    let pixels = filteredFrame.width.int * filteredFrame.height.int
-    if pixels != totalPixels:
-      # The stream can change resolution mid-way; frames of different sizes
-      # aren't comparable, so start over as if this were the first frame.
-      totalPixels = pixels
-      prevFrame = cast[ptr UncheckedArray[uint8]](realloc(prevFrame, totalPixels))
-      currentFrame = cast[ptr UncheckedArray[uint8]](realloc(currentFrame, totalPixels))
-      firstTime = true
+  while true:
+    var queued = 0
+    while queued <= pool.helpers and pump.next():
+      pool.slots[queued].strict = not pump.flushing
+      av_frame_move_ref(pool.slots[queued].src, pump.frame)
+      inc queued
+    if queued == 0:
+      break
+    pool.run(queued)
+    for slot in 0 ..< queued:
+      if pool.slots[slot].strict and not pool.slots[slot].entered:
+        error "Error adding frame to filter"
+      if pool.slots[slot].ok:
+        let filteredFrame = pool.slots[slot].dst
+        let frameTime = ((filteredFrame.pts - startPts) * videoStream.time_base).float64
+        let index = round(frameTime * processor.tb.float64).int64
 
-    # linesize includes alignment padding (e.g. width 400 -> stride 416), so
-    # a flat copy of width*height bytes drifts rows; copy row by row.
-    let stride = filteredFrame.linesize[0].int
-    let rowBytes = filteredFrame.width.int
-    if stride == rowBytes:
-      copyMem(currentFrame, filteredFrame.data[0], totalPixels)
-    else:
-      for y in 0 ..< filteredFrame.height.int:
-        copyMem(addr currentFrame[y * rowBytes],
-          cast[pointer](cast[int](filteredFrame.data[0]) + y * stride), rowBytes)
+        let pixels = filteredFrame.width.int * filteredFrame.height.int
+        if pixels != totalPixels:
+          # The stream can change resolution mid-way; frames of different sizes
+          # aren't comparable, so start over as if this were the first frame.
+          totalPixels = pixels
+          prevFrame = cast[ptr UncheckedArray[uint8]](realloc(prevFrame, totalPixels))
+          currentFrame = cast[ptr UncheckedArray[uint8]](realloc(currentFrame, totalPixels))
+          firstTime = true
 
-    var value: Unorm16 = toUnorm16(0.0'f32)
-    if not firstTime:
-      # Calculate motion by comparing with previous frame
-      let diffCount = countDifferentPixels(prevFrame, currentFrame, totalPixels)
+        # linesize includes alignment padding (e.g. width 400 -> stride 416), so
+        # a flat copy of width*height bytes drifts rows; copy row by row.
+        let stride = filteredFrame.linesize[0].int
+        let rowBytes = filteredFrame.width.int
+        if stride == rowBytes:
+          copyMem(currentFrame, filteredFrame.data[0], totalPixels)
+        else:
+          for y in 0 ..< filteredFrame.height.int:
+            copyMem(addr currentFrame[y * rowBytes],
+              cast[pointer](cast[int](filteredFrame.data[0]) + y * stride), rowBytes)
 
-      value = toUnorm16(float32(diffCount) / float32(totalPixels))
-    else:
-      firstTime = false
+        var value: Unorm16 = toUnorm16(0.0'f32)
+        if not firstTime:
+          # Calculate motion by comparing with previous frame
+          let diffCount = countDifferentPixels(prevFrame, currentFrame, totalPixels)
 
-    # Yield value for each frame index between previous and current
-    for i in 0 ..< index - prevIndex:
-      yield value
+          value = toUnorm16(float32(diffCount) / float32(totalPixels))
+        else:
+          firstTime = false
 
-    swap(prevFrame, currentFrame)
-    prevIndex = index
+        # Yield value for each frame index between previous and current
+        for i in 0 ..< index - prevIndex:
+          yield value
+
+        swap(prevFrame, currentFrame)
+        prevIndex = index
+        av_frame_unref(filteredFrame)
 
 proc motion*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
     stream, width, blur: int32, rect: Unorm24x4): seq[Unorm16] =
