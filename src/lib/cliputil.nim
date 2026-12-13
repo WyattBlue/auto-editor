@@ -1,10 +1,21 @@
 from std/math import round, ceil
 
-func clipBounds*[T: SomeInteger](startFrame, endFrame: T, speed: float64): (T, T) =
+# Far past any real timeline, and small enough that the lengths of every
+# clip a source could give still add up inside int64.
+const maxClipFrames = float64(1'i64 shl 40)
+
+func clipBounds*[T: SomeInteger](startFrame, endFrame: T, speed: float64): (T, T)
+    {.raises: [ValueError].} =
   if round(float64(endFrame - startFrame) / speed) == 0:
     return (T(0), T(0))
-  let offset = T(ceil(float64(startFrame) / speed))
-  (offset, T(ceil(float64(endFrame) / speed)) - offset)
+  let first = ceil(float64(startFrame) / speed)
+  let last = ceil(float64(endFrame) / speed)
+  # Float to int isn't range checked, and a NaN fails every comparison.
+  if not (first >= 0 and last >= first and
+      last < min(maxClipFrames, float64(high(T)))):
+    raise newException(ValueError,
+      "speed " & $speed & " makes a clip too long for the timeline")
+  (T(first), T(last) - T(first))
 
 func cutLengths*[T: SomeInteger](clipSpans: openArray[(T, T)], inLen: T): seq[T] =
   ## Gaps between kept source-domain spans, plus the leading and trailing gap.
