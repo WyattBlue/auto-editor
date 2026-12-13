@@ -233,6 +233,9 @@ func makeSaneTimebase*(tb: AVRational): AVRational {.raises: [].} =
   # A 0/0 rate (no declared fps) is NaN as a float; av_d2q(NaN) is degenerate.
   if not tb.isValid:
     return AVRational(num: 30, den: 1)
+  # A stream can declare any rate.
+  if tb.float64 > maxFrameRate:
+    return AVRational(num: maxFrameRate, den: 1)
   let tbFloat = round(tb.float64, 2)
   # NTSC rates, n x 1000/1001, which the rounding would otherwise turn into a
   # rate that drifts from the source's.

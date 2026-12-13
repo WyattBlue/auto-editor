@@ -519,6 +519,9 @@ proc applyArgs*(tl: var v3, args: mainArgs, audio: AudioSettings) =
     # media is already at this rate.
     try: tl.rescale(args.frameRate)
     except ActionParseError as e: error e.msg
+  if tl.tb.float64 > maxFrameRate:
+    error &"Timeline frame rate {tl.tb.num}/{tl.tb.den} is above " &
+      &"{maxFrameRate}; set --frame-rate to convert it"
   if args.background.isSome:
     tl.bg = args.background.get()
 
