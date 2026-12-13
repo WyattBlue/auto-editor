@@ -1,7 +1,7 @@
 import std/[options, os, parseutils, sequtils, strformat, strutils]
 import ./[about, action, cli, conductor, edit, ffmpeg, license, log]
 import ./cmds/[cache, desc, info, levels, subdump, whisper]
-import ./lib/[audioutil, escape, numparse, paths, suggest, term, text, tinyre]
+import ./lib/[audioutil, cliputil, escape, numparse, paths, suggest, term, text, tinyre]
 import ./render/burnsubs
 import ./util/[color, parse, rational, timecode]
 from ./av import codecAlias
@@ -371,6 +371,8 @@ proc parseSpeed(val, opt: string): float64 =
   result = parseNum(val, opt)
   if result <= 0.0 or result > 99999.0:
     result = 99999.0
+  elif result.float32 < minSpeed:
+    error &"{opt}: speed must be 0, to cut, or at least 1/99999"
 
 proc actionFromUserSpeed(val: float64): Actions =
   if val == 1.0: aNil

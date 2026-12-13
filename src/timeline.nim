@@ -282,6 +282,8 @@ proc mutHelper(tl: var v3, mi: MediaInfo, clips: seq[Clip]) =
 
 
 proc checkedBounds(startFrame, endFrame: int64, speed: float64): (int64, int64) =
+  if speed > 0 and speed < minSpeed:
+    error &"speed {speed} is below 1/99999"
   try: clipBounds(startFrame, endFrame, speed)
   except ValueError as e: error e.msg
 
