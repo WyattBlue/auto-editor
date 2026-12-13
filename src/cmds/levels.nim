@@ -216,7 +216,7 @@ proc main*(strArgs: seq[string]) =
         error &"Input file is already set: {key}"
       inputFile = key
     of coTimebase:
-      try: tb = toAVRational(key)
+      try: tb = parseFrameRate(key)
       except ValueError as e: error e.msg
     of coEdit:
       edit = key
