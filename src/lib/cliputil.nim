@@ -4,6 +4,11 @@ from std/math import round, ceil
 # its source. The float32 a speed is stored as, so the bound itself passes.
 const minSpeed* = float64(float32(1 / 99999))
 
+func holdSpeed*(dur: int64): float64 =
+  ## For an editor whose file can't carry a frame hold: a hold plays less
+  ## than half a source frame over its length, which never leaves the frame.
+  0.4 / dur.float64
+
 # Far past any real timeline, and small enough that the lengths of every
 # clip a source could give still add up inside int64.
 const maxClipFrames = float64(1'i64 shl 40)

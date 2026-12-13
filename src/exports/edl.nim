@@ -105,7 +105,8 @@ proc trackEvents(tl: v3, track: TrackExport, reels: Table[ptr string, string],
     ## The source frame a clip shows at timeline `frame`, which may lie just
     ## past its ends.
     let map = initSpeedMap(tl.effects[clip.effects])
-    int64(round((clip.offset.float64 + float64(frame - clip.start)) * map.mean))
+    if map.mean == 0: clip.offset
+    else: int64(round((clip.offset.float64 + float64(frame - clip.start)) * map.mean))
 
   for j, clip in track.clips:
     if clip.src != nil:
@@ -152,8 +153,10 @@ proc trackEvents(tl: v3, track: TrackExport, reels: Table[ptr string, string],
         ev.comments.add "EFFECT NAME: " & transitionName(t.kind, track.video)
       else:
         let srcIn = clip.sourceAt(recIn)
+        # A freeze frame's source is the one frame, under an `M2` of 0.
         ev.lines.add Line(reel: reel, trans: "C", dur: -1, srcIn: srcIn,
-          srcOut: srcIn + (recOut - recIn), recIn: recIn, recOut: recOut)
+          srcOut: srcIn + (if speed == 0: 1'i64 else: recOut - recIn),
+          recIn: recIn, recOut: recOut)
         ev.comments.add "FROM CLIP NAME: " & name
         ev.comments.add "SOURCE FILE: " & paths[clip.src]
 

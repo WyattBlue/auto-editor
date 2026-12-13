@@ -81,11 +81,20 @@ proc speedOf(r: var Reader, timeMap: XmlNode, inSecs: float64, dur: int64,
     if p.kind == xnElement and p.tag == "timept":
       points.add (p.attrSeconds("time"), p.attrSeconds("value"))
   let secs = dur.float64 * r.tb.den.float64 / r.tb.num.float64
-  let (speed, mediaIn, ok) = speedFromMap(points, inSecs, secs)
+  let (speed, mediaIn, ok, still) = speedFromMap(points, inSecs, secs)
+  if still:
+    # A hold shows the media frame the map stands on.
+    offset = r.frames(mediaIn)
+    return Action(kind: actSpeed, val: 0)
   if not ok:
     r.dropped.inc "speed ramp"
     return Action(kind: actSpeed, val: 1)
   if speed.sKf.len > 0: offset = r.frames(mediaIn / speed.val)
+  elif dur > 1 and speed.val.float64 * dur.float64 < 1:
+    # Less than a frame of media over the clip is a hold, as Resolve is
+    # given one: on the frame the clip is about to reach.
+    offset = int64(ceil(mediaIn * r.tb.num.float64 / r.tb.den.float64 - 1e-6))
+    return Action(kind: actSpeed, val: 0)
   speed
 
 proc clipEffects(r: var Reader, n: XmlNode, inSecs: float64, dur: int64,

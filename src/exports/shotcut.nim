@@ -115,7 +115,7 @@ proc addFadeFilters(parent: XmlNode, tl: v3, clip: Clip,
         [("level", mltFadeAnim("0", "-60", fadeOutDur))], "fadeOutVolume", io)
 
 proc addSourceProducer(mlt: XmlNode, tl: v3, id: string, clip: Clip,
-    srcEnd, fadeInDur, fadeOutDur: int64) =
+    srcEnd, fadeInDur, fadeOutDur: int64, held = -1'i64) =
   ## A dedicated chain (or timewarp producer) for one use of a clip's
   ## source. A tractor track sets in/out on the producer object itself
   ## (unlike a playlist entry, which plays a cut), so a producer shared
@@ -130,7 +130,7 @@ proc addSourceProducer(mlt: XmlNode, tl: v3, id: string, clip: Clip,
   var speedVal = 1.0
   var lastSpeedWasVarispeed = false
   for effect in effectGroup:
-    if effect.kind == actSpeed:
+    if effect.kind == actSpeed and held < 0:
       speedVal *= effect.val
       lastSpeedWasVarispeed = effect.varispeed
 
@@ -159,6 +159,11 @@ proc addSourceProducer(mlt: XmlNode, tl: v3, id: string, clip: Clip,
     node.addProp("mlt_service", "avformat")
     node.addProp("caption", agSplitFile(src).name)
 
+  if held >= 0:
+    # The frame counts in the source, whatever the entry plays; the length
+    # above can run past the source's, since no other frame is read.
+    node.addFilter("freeze", [("frame", $held)])
+    node.addFilter("volume", [("gain", "0")], "muteVolume")
   node.addActionFilters(effectGroup, int(clip.dur), tl.tb.float, inTc, outTc)
   node.addFadeFilters(tl, clip, fadeInDur, fadeOutDur)
   mlt.add(node)
@@ -235,7 +240,14 @@ proc shotcutWriteMlt*(output: string, tl: v3) =
     if tl.at.len > 0: transitions = tl.at[0]
   # A clip without a source file becomes a blank, so the background shows.
   transitions = sourcedTransitions(base, transitions)
-  let layer = base.filterIt(it.src != nil)
+  var layer = base.filterIt(it.src != nil)
+  # A hold plays from the start of a chain of its own, frozen on its frame.
+  var held = newSeq[int64](layer.len)
+  for i, clip in layer.mpairs:
+    held[i] = -1
+    if tl.effects[clip.effects].hasHold:
+      held[i] = clip.offset
+      clip.offset = 0
   let plan = transitionPlan(layer, transitions)
 
   # A centered dissolve becomes a Shotcut same-track transition: the entries of
@@ -274,7 +286,7 @@ proc shotcutWriteMlt*(output: string, tl: v3) =
     let tagName = &"chain{i}"
     mlt.addSourceProducer(tl, tagName, clip,
       clip.offset + clip.dur + plans[i].postroll, plans[i].fadeInDur,
-      plans[i].fadeOutDur)
+      plans[i].fadeOutDur, held[i])
     clipTagNames.add(tagName)
 
   # Sub-tractors for centered dissolves. Defined after the chains they play
@@ -292,8 +304,9 @@ proc shotcutWriteMlt*(output: string, tl: v3) =
       let tagA = tag & "a"
       let tagB = tag & "b"
       mlt.addSourceProducer(tl, tagA, clip,
-        clip.offset + clip.dur + plans[i].postroll, 0, 0)
-      mlt.addSourceProducer(tl, tagB, next, next.offset + next.dur, 0, 0)
+        clip.offset + clip.dur + plans[i].postroll, 0, 0, held[i])
+      mlt.addSourceProducer(tl, tagB, next, next.offset + next.dur, 0, 0,
+        held[i + 1])
 
       let tr = newElement("tractor")
       tr.attrs = {"id": tag, "in": "00:00:00.000",

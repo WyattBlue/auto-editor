@@ -311,14 +311,12 @@ func rec(im: Importer, tc: Timecode, drop: bool): int64 {.inline.} =
   im.frames(tc, drop) - im.startFrames
 
 proc speedOf(im: var Importer, ev: Event, reel: string): float64 =
-  ## The clip's speed from the event's `M2` line for its reel, at 1 for
-  ## what v3 can't play.
+  ## The clip's speed from the event's `M2` line for its reel: 0 for a
+  ## freeze frame, and 1 for what v3 can't play.
   result = 1.0
   for (r, fps) in ev.m2:
     if r == reel:
-      if fps == 0.0:
-        im.dropped.inc "freeze frame"
-        return
+      if fps == 0.0: return 0.0
       let speed = abs(fps) / im.base.float64
       if speed != speed or speed < 0.0001 or speed > 1000.0:
         warning &"EDL motion line for reel {reel} has an unusable speed ({fps}); " &
@@ -343,7 +341,9 @@ proc lay(im: var Importer, line: Line, start, dur, srcFrames: int64,
     speed: float64, effects: uint32) =
   ## Put the line's clip on each of its channels.
   if dur <= 0 or line.src == nil: return
-  let offset = int64(round(srcFrames.float64 / speed))
+  # A hold's offset is its source frame as it is.
+  let offset = (if speed == 0: srcFrames
+                else: int64(round(srcFrames.float64 / speed)))
   if line.video:
     im.video.overwrite Clip(src: line.src, start: start, dur: dur,
       offset: offset, effects: effects)

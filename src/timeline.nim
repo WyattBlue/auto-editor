@@ -282,6 +282,8 @@ proc mutHelper(tl: var v3, mi: MediaInfo, clips: seq[Clip]) =
 
 
 proc checkedBounds(startFrame, endFrame: int64, speed: float64): (int64, int64) =
+  if speed == 0:
+    error "speed 0 holds a frame, so its clip needs a length of its own"
   if speed > 0 and speed < minSpeed:
     error &"speed {speed} is below 1/99999"
   try: clipBounds(startFrame, endFrame, speed)
@@ -508,6 +510,14 @@ proc toNonLinear*(src: ptr string, tb: AVRational, mi: MediaInfo,
 proc toNonLinear2*(src: ptr string, tb: AVRational, mi: MediaInfo,
   clips2: seq[Clip2], effects: seq[Actions]): v3 =
   initNonLinear(src, tb, mi, clips2, effects)
+
+proc silenceHolds*(tl: var v3) =
+  ## Leave a gap where an audio clip is a hold, which is silent, for the
+  ## editors: their freeze frames are video only.
+  for layer in tl.a.mitems:
+    for clip in layer.mitems:
+      if clip.src != nil and tl.effects[clip.effects].hasHold:
+        clip.src = nil
 
 proc applyArgs*(tl: var v3, args: mainArgs, audio: AudioSettings) =
   if args.sampleRate != -1:

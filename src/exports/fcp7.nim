@@ -1,7 +1,7 @@
 import std/[os, sets, strformat, tables]
 from std/math import ceil, round
 import ../[action, ffmpeg, log, media, timeline]
-import ../lib/paths
+import ../lib/[cliputil, paths]
 import ../util/[rational, speedmap, xml]
 when defined(windows):
   import std/strutils
@@ -53,6 +53,7 @@ func param(id, name, value: string, min = "", max = ""): XmlNode =
 func mediaFrame(map: SpeedMap, clip: Clip, frame: int64): float64 =
   ## The source frame at `frame` in the clip's speed-scaled frames, which
   ## <in> and <out> count.
+  if map.mean == 0: return frame.float64 * holdSpeed(clip.dur)
   if not map.ramp: return frame.float64 * map.mean
   map.mean * (clip.offset.float64 + clip.dur.float64 *
     map.mediaAt(float64(frame - clip.offset) / clip.dur.float64))
@@ -64,7 +65,8 @@ proc speedup(map: SpeedMap, clip: Clip, inFrame, outFrame: int64): XmlNode =
   effect.add elem("effectid", "timeremap")
   effect.add param("variablespeed", "variablespeed", (if map.ramp: "1" else: "0"),
     "0", "1")
-  effect.add param("speed", "speed", $(map.mean * 100), "-100000", "100000")
+  let speed = (if map.mean == 0: holdSpeed(clip.dur) else: map.mean)
+  effect.add param("speed", "speed", $(speed * 100), "-100000", "100000")
   effect.add param("frameblending", "frameblending", "FALSE")
   if map.ramp:
     # A ramp's source frame at each frame from <in> to <out>, which the
@@ -83,6 +85,53 @@ proc speedup(map: SpeedMap, clip: Clip, inFrame, outFrame: int64): XmlNode =
   fil.add effect
 
   return fil
+
+# Resolve's freeze frame is a clip this long, entered an hour in, whose
+# Time Remap stands on the held frame.
+const freezeLen = 1800001'i64
+const freezeIn = 108000'i64
+
+proc freezeRemap(held, inFrame, outFrame, last: int64): XmlNode =
+  ## Written as Resolve writes it, which is the only form it reads back.
+  func plain(id, value: string, min = "", max = ""): XmlNode =
+    result = newElement("parameter")
+    result.add elem("name", id)
+    result.add elem("parameterid", id)
+    if value != "": result.add elem("value", value)
+    if min != "": result.add elem("valuemin", min)
+    if max != "": result.add elem("valuemax", max)
+
+  let effect = newElement("effect")
+  effect.add elem("name", "Time Remap")
+  effect.add elem("effectid", "timeremap")
+  effect.add elem("effecttype", "motion")
+  effect.add elem("mediatype", "video")
+  effect.add elem("effectcategory", "motion")
+  effect.add plain("speed", "0", "-10000", "10000")
+  effect.add plain("reverse", "FALSE")
+  effect.add plain("frameblending", "FALSE")
+  effect.add plain("variablespeed", "0", "0", "1")
+  let graph = plain("graphdict", "")
+  for (at, value, flag) in [(0'i64, held, "speedkfstart"),
+      (inFrame, held, "speedkfin"), (outFrame, held, "speedkfout"),
+      (freezeLen, held + 1, "speedkfend")]:
+    let kf = newElement("keyframe")
+    kf.add elem("when", $at)
+    kf.add elem("value", $value)
+    kf.add elem("speedvirtualkf", "TRUE")
+    kf.add elem(flag, "TRUE")
+    graph.add kf
+  graph.add elem("valuemin", "0")
+  graph.add elem("valuemax", $last)
+  let curve = newElement("interpolation")
+  curve.add elem("name", "FCPCurve")
+  graph.add curve
+  effect.add graph
+  result = newElement("filter")
+  result.add elem("enabled", "TRUE")
+  result.add elem("start", "-1")
+  result.add elem("end", "-1")
+  result.add effect
 
 func rampPoints(act: Action, dur: int64, fps: float): seq[(float32, float32)] =
   if act.kf.len <= 1:
@@ -157,26 +206,31 @@ func audioLevelsFilter(act: Action, inFrame, outFrame, dur: int64,
   result.add effect
 
 proc addTicks(clipitem: XmlNode, effects: Actions, clip: Clip,
-    inFrame, outFrame: int64, tb: AVRational, video: bool) =
+    inFrame, outFrame: int64, tb: AVRational, video: bool, freeze = false) =
   ## Premiere's source times for <in> and <out>, which count frames after the
   ## speed change while the ticks count before it. Premiere keeps video on
   ## whole source frames, the ones the render shows, and audio exact.
   let map = initSpeedMap(effects)
   let perFrame = pproTicksPerSecond.float * tb.den.float / tb.num.float
   for (tag, frame) in [("pproTicksIn", inFrame), ("pproTicksOut", outFrame)]:
-    let source = map.mediaFrame(clip, frame)
-    let ticks = (if video: round(source) else: source) * perFrame
+    # A freeze frame's <in> and <out> aren't its source's; a slowed hold's
+    # part of a frame is the point of it, so it stays exact.
+    let source = (if freeze: float64(clip.offset + ord(frame == outFrame))
+                  else: map.mediaFrame(clip, frame))
+    let ticks = (if video and map.mean != 0: round(source) else: source) * perFrame
     clipitem.add elem(tag, $int64(round(ticks)))
 
 proc clipFilters(effects: Actions, clip: Clip, isVideo: bool, inFrame, outFrame,
-    dur: int64, fps: float): seq[XmlNode] =
+    dur: int64, fps: float, freezeLast = -1'i64): seq[XmlNode] =
   var seen: set[ActionKind]
   for a in effects:
     if a.kind notin seen:
       seen.incl a.kind
       case a.kind
       of actSpeed:
-        result.add speedup(initSpeedMap(effects), clip, inFrame, outFrame)
+        if freezeLast >= 0:
+          result.add freezeRemap(clip.offset, inFrame, outFrame, freezeLast)
+        else: result.add speedup(initSpeedMap(effects), clip, inFrame, outFrame)
       of actOpacity:
         if isVideo:
           result.add opacityFilter(a, inFrame, outFrame, dur, fps)
@@ -249,7 +303,9 @@ proc makeFiledef(files: var FileDefs, clipitem: XmlNode, mi: MediaInfo,
   let filedef = <>file(id = files.ids[mi])
   if pathurl notin files.written:
     let durationStr =
-      if files.resolve: ""                  # Resolve wants it blank
+      # Resolve places a freeze frame by the media's length, and takes a
+      # still's from the clip.
+      if files.resolve: (if mi.isStill: "" else: $int64(mi.duration * tl.tb))
       # Premiere holds a still for the length given; blank, it ignores the
       # clip's in/out and falls back to a ~12h default.
       elif mi.isStill: $tl.len
@@ -644,8 +700,13 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
             var endVal = $(clip.start + clip.dur)
             # A still is the same frame at every offset, so read `dur` frames from 0;
             # real media keeps its true source in/out.
+            let hold = not still and tl.effects[clip.effects].hasHold
             var inFrame = clip.offset
-            var outFrame = clip.offset + clip.dur
+            if hold and resolve: inFrame = freezeIn
+            elif hold:
+              # Rounded up, so the slowed clip never starts before its frame.
+              inFrame = int64(ceil(clip.offset.float64 / holdSpeed(clip.dur)))
+            var outFrame = inFrame + clip.dur
             if transitionLinks[j].incoming >= 0:
               let t = transitions[transitionLinks[j].incoming]
               if t.alignment == taCenter:
@@ -672,7 +733,11 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
             clipitem.add elem("in", inVal)
             clipitem.add elem("out", outVal)
             if still: clipitem.addTicks(tl.effects[clip.effects], clip, 0, clip.dur, tl.tb, true)
-            else: clipitem.addTicks(tl.effects[clip.effects], clip, inFrame, outFrame, tl.tb, true)
+            else:
+              clipitem.addTicks(tl.effects[clip.effects], clip, inFrame, outFrame,
+                tl.tb, true, hold and resolve)
+            if hold and resolve:
+              clipitem.add elem("duration", $freezeLen)
 
             files.makeFiledef(clipitem, mi, tl, timebase, ntsc)
 
@@ -680,7 +745,8 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
 
             for f in clipFilters(tl.effects[clip.effects], clip, true,
                 (if still: 0'i64 else: inFrame), (if still: clip.dur else: outFrame),
-                clip.dur, tl.tb.float64):
+                clip.dur, tl.tb.float64,
+                (if hold and resolve: int64(mi.duration * tl.tb) - 1 else: -1'i64)):
               clipitem.add f
 
             if resolve:
@@ -696,7 +762,8 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
               vlink.add elem("clipindex", $(j + 1))
               clipitem.add vlink
               for k, atrack in audioPlan:
-                if j < tl.a[atrack.layerIdx].len:
+                if j < tl.a[atrack.layerIdx].len and
+                    tl.a[atrack.layerIdx][j].src != nil:
                   let link = newElement("link")
                   link.add elem("linkclipref", &"clipitem-{atrack.firstClipId + j}")
                   link.add elem("mediatype", "audio")

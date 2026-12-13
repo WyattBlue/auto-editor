@@ -13,7 +13,7 @@ const fcp7Tags = ["xmeml", "sequence", "media", "video", "audio", "track",
   "valuemax", "keyframe", "when", "rate", "timebase", "ntsc", "duration",
   "pathurl", "masterclipid", "pproTicksIn", "pproTicksOut", "alphatype",
   "pixelaspectratio", "anamorphic", "logginginfo", "colorinfo", "comments",
-  "marker", "comment", "pproColor"]
+  "marker", "comment", "pproColor", "stillframe", "stillframeoffset"]
 
 func readTbNtsc(tb: int, ntsc: bool): AVRational =
   if ntsc:
@@ -352,6 +352,8 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
       var fileNode, effectNode: XmlNode = nil
       var nested = false
       var enabled = true
+      var still = false
+      var stillOffset = -1'i64
       var trackIndex = 1'i64
       var clipTb = tb
       var acts: seq[Action]
@@ -370,6 +372,8 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
           of "file": fileNode = ci
           of "effect": effectNode = ci
           of "sequence": nested = true
+          of "stillframe": still = ci.innerText.strip() == "TRUE"
+          of "stillframeoffset": stillOffset = xmlInt(ci, 0, maxFrames)
           of "enabled": enabled = ci.innerText.strip() != "FALSE"
           of "filter": filterNodes.add ci
           of "marker": markerNodes.add ci
@@ -440,15 +444,23 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
             point = (point[0] * scale, point[1] * scale)
           let ticksPerFrame = pproTicksPerSecond.float / tb.float
           var speed = remap.speed
-          if remap.freeze:
-            dropped.inc "freeze frame"
+          # A freeze frame, as FCP7 marks it or as a Time Remap at no speed.
+          # Premiere's XML has neither, so a clip slowed until it stays
+          # within one source frame is a hold too.
+          let slowed = dur > 1 and ticksIn >= 0 and ticksOut > ticksIn and
+            (ticksOut - ticksIn).float < ticksPerFrame
+          let hold = still or remap.freeze or slowed
+          if hold:
+            acts.addFixed Action(kind: actSpeed, val: 0)
             speed = 1.0
+            remap.ramp = false
+            remap.reverse = false
           if remap.reverse: dropped.inc "reversed clip"
           var rampOffset = -1'i64
           if remap.ramp and not remap.reverse and remap.graph.len >= 2:
             # The time remap graph gives the source frame at each frame of the
             # clip, which a ramp follows.
-            let (s, mediaIn, ok) = speedFromMap(remap.graph, float(inVal + inExt),
+            let (s, mediaIn, ok, _) = speedFromMap(remap.graph, float(inVal + inExt),
               dur.float)
             if ok and s.sKf.len > 0:
               acts.addFixed s
@@ -470,14 +482,18 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
           # the offset from <out> instead. Premiere's ticks give the source time
           # exactly, where <in> is rounded to a frame after the speed change.
           let offset =
-            if rampOffset >= 0: rampOffset
+            if hold and stillOffset >= 0: int64(round(stillOffset.float64 * scale))
+            elif slowed: int64(round(ticksIn.float / ticksPerFrame))
+            elif remap.freeze and remap.graph.len > 0: int64(round(remap.graph[0][1]))
+            elif rampOffset >= 0: rampOffset
             elif inExt > 0: max(0'i64, outVal - outExt - dur)
             elif ticksIn >= 0: int64(round(ticksIn.float / ticksPerFrame / speed))
             else: inVal
           # A clip carries all of its media's markers, in the media's frames:
           # those in the part it plays show on the timeline. A ramp or a reversed
           # clip moves through its media unevenly, so theirs are left out.
-          if rampOffset < 0 and not remap.ramp and not remap.reverse and speed > 0.0:
+          if rampOffset < 0 and not remap.ramp and not remap.reverse and
+              not hold and speed > 0.0:
             for mn in markerNodes:
               let (ok, m) = readMarker(mn)
               if ok:

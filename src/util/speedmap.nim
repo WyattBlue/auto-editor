@@ -74,11 +74,12 @@ func mediaAt(points: seq[(float64, float64)], time: float64): float64 =
   if t1 <= t0: v1 else: v0 + (v1 - v0) * (time - t0) / (t1 - t0)
 
 func speedFromMap*(points: seq[(float64, float64)], inTime, len: float64):
-    tuple[speed: Action, mediaIn: float64, ok: bool] =
+    tuple[speed: Action, mediaIn: float64, ok, still: bool] =
   ## The speed a time map (clip times to media times, in one unit) plays a
   ## clip at, from `inTime` for `len`: constant, or a ramp when it changes
   ## within the clip; and the media time at the clip's in point. Not `ok`
-  ## when the map stands still or runs backward there.
+  ## when the map stands still or runs backward there; `still` when it
+  ## stands still throughout, which is a hold.
   result.speed = Action(kind: actSpeed, val: 1)
   result.ok = true
   if points.len == 0 or len <= 0:
@@ -93,9 +94,11 @@ func speedFromMap*(points: seq[(float64, float64)], inTime, len: float64):
   for k in 0 ..< n:
     slopes[k] = (media[k + 1] - media[k]) / (len / n)
   var constant = true
+  result.still = true
   for s in slopes:
     if abs(s - slopes[0]) > 1e-4: constant = false
     if s <= 0: result.ok = false
+    if abs(s) > 1e-9: result.still = false
   if not result.ok: return
   if constant:
     result.speed.val = float32(slopes[0])

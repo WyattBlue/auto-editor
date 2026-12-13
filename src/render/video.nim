@@ -2490,8 +2490,10 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
             speedMaps[obj.effects] = initSpeedMap(effectGroup)
           # The position in speed-scaled frames; a ramp moves through the
           # clip's span unevenly.
+          let hold = speedMaps[obj.effects].mean == 0
           let timelinePos =
-            if speedMaps[obj.effects].ramp:
+            if hold: obj.offset.float
+            elif speedMaps[obj.effects].ramp:
               obj.offset.float + obj.dur.float * speedMaps[obj.effects].mediaAt(
                 float(index - obj.start) / obj.dur.float)
             else: float(obj.offset + index - obj.start)
@@ -2525,6 +2527,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
                 int(round(timelinePos * rate.float / tl.tb.float))
               else:
                 int(round(timelinePos))
+          # A hold's offset is its frame, with no speed to scale it.
+          if hold: speed = 1.0
           var i = int(round(float(sourceFramePos) * speed))
           if speedMaps[obj.effects].ramp and obj.src != nil:
             # Rounding near a slow end can step past the clip's media.

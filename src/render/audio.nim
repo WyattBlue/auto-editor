@@ -1007,6 +1007,9 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
   proc loadClip(clip: Clip, startSample, durSamples: int):
       (seq[int16], ref AVChannelLayout) =
     let speed = clipSpeed(tl.effects, clip)
+    # A hold has no media to play, and a tempo of 0 can't be built.
+    if speed == 0:
+      return (@[], tl.layout)
     var srcData: seq[int16]
     var srcSr = sr
     var srcLayout = tl.layout

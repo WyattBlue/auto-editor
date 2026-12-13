@@ -91,6 +91,16 @@ proc speedEffect(scalar: float): JsonNode =
     "time_scalar": scalar
   }
 
+proc freezeEffect(): JsonNode =
+  %*{
+    "OTIO_SCHEMA": "FreezeFrame.1",
+    "metadata": {},
+    "name": "",
+    "effect_name": "FreezeFrame",
+    "enabled": true,
+    "time_scalar": 0.0
+  }
+
 proc opacityEffect(rate: float, pct: float): JsonNode {.inline.} =
   effectNode("AE.ADBE Opacity", "Opacity", "", true, jarr(
     startParam("Opacity", 1, %pct, rate),
@@ -328,7 +338,10 @@ proc hasAction(actions: Actions, kind: ActionKind): bool =
 proc buildClip(clip: Clip, actions: Actions, mi: MediaInfo, url: string,
     rate: float, tb: AVRational, isVideo: bool, linkId: int, nbCh: int,
     res: (int32, int32)): JsonNode =
-  let speed = clipSpeed(actions)
+  let hold = actions.hasHold
+  # A freeze frame holds the first frame of its range, whose length is the
+  # clip's own.
+  let speed = (if hold: 1.0 else: clipSpeed(actions))
   let srcStart = round(clip.offset.float * speed)
   let srcDur = max(1.0, round(clip.dur.float * speed))
 
@@ -352,7 +365,9 @@ proc buildClip(clip: Clip, actions: Actions, mi: MediaInfo, url: string,
     effectsArr.add clipPanner(rate)
   # Premiere only writes a time warp on a re-timed clip; a no-op one at 1x makes
   # it treat the clip as time-remapped and drop the intrinsic Opacity/Motion.
-  if speed != 1.0:
+  if hold:
+    effectsArr.add freezeEffect()
+  elif speed != 1.0:
     effectsArr.add speedEffect(speed)
 
   let meta = newJObject()

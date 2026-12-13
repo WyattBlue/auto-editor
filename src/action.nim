@@ -312,9 +312,9 @@ const actionDefs*: seq[ActionDef] = @[
     help: "Do nothing. Keep the section unchanged at normal speed and pitch."),
   ActionDef(name: "cut", flags: {afAudio, afVideo},
     help: "Remove the section completely from the output."),
-  ActionDef(name: "speed", flags: {afAudio, afVideo}, argSpec: "float32", range: rng(0.0, 99999.0, loIncl = false, hiIncl = false),
-    args: @[kfArg("v", 0, 99999, loIncl = false, hiIncl = false)],
-    help: "Change the playback speed while preserving pitch via time-stretching. 1.0 = unchanged, 2.0 = twice as fast, 0.5 = half speed. A ramp like `speed:1..4` or `speed:1@0%..6@50%..1` spreads its keyframes across the section's source, eased with `:ease=curve`."),
+  ActionDef(name: "speed", flags: {afAudio, afVideo}, argSpec: "float32", range: rng(0.0, 99999.0, hiIncl = false),
+    args: @[kfArg("v", 0, 99999, hiIncl = false)],
+    help: "Change the playback speed while preserving pitch via time-stretching. 1.0 = unchanged, 2.0 = twice as fast, 0.5 = half speed. 0 holds one frame, silent, in a clip that has a length of its own. A ramp like `speed:1..4` or `speed:1@0%..6@50%..1` spreads its keyframes across the section's source, eased with `:ease=curve`."),
   ActionDef(name: "varispeed", flags: {afAudio, afVideo}, argSpec: "float32", range: rng(0.2, 100.0),
     args: @[kfArg("v", 0.2, 100)],
     help: "Change the playback speed by resampling, so pitch shifts along with it, like analog tape or vinyl. 1.0 = unchanged, 2.0 = twice as fast and an octave higher. Ramps like `speed`'s, e.g. `varispeed:1..4`."),
@@ -564,6 +564,11 @@ const aCut* = Actions(1)
 
 func isCut*(a: Actions): bool = int(a) == 1
 func isEmpty*(a: Actions): bool = int(a) == 0
+
+func isHold*(a: Action): bool {.inline.} =
+  ## A speed of 0: the clip shows the one frame at its offset, which then
+  ## counts in the media's frames, since no speed scales it.
+  a.kind == actSpeed and a.val == 0 and a.sKf.len == 0
 
 proc free*(a: Actions) =
   ## Release the buffer allocated by `newActions`.
@@ -1190,11 +1195,15 @@ proc polySpec(parts: seq[string], name: string): ActionSpec {.
   if feather >= 0: result.args[ix("mask", "feather")] = intV(feather)
   if inv: result.args[ix("mask", "invert")] = flagV()
 
-func checkSpeed(name: string, v: float32) {.raises: [ActionParseError].} =
-  # Speed <= 0 makes the renderer's atempo decomposition loop forever, and its
-  # asetrate holds varispeed to its range.
+func checkSpeed(name: string, v: float32, ramp = false)
+    {.raises: [ActionParseError].} =
+  # Its asetrate holds varispeed to its range.
   if name == "varispeed": checkArg("varispeed", "v", v)
-  else: checkArg("speed", "v", v)
+  else:
+    checkArg("speed", "v", v)
+    # A ramp's time is its media over its speed, which a hold has none of.
+    if ramp and v == 0:
+      raise newException(ActionParseError, "a speed ramp can't reach 0")
 
 func parseActionSpec*(val: string): ActionSpec {.raises: [ActionParseError].} =
   ## Parse an action as written, with every check parseAction makes. Also
@@ -1552,7 +1561,7 @@ func parseActionSpec*(val: string): ActionSpec {.raises: [ActionParseError].} =
     # A ramp across the section's media: speed:1..8, speed:1@0%..4@50%..1
     let r = pRamp(parts[1])
     for v in r.kf:
-      checkSpeed(name, float32(v))
+      checkSpeed(name, float32(v), ramp = true)
     for t in r.kt:
       if t.unit notin {kuAuto, kuPercent}:
         raise newException(ActionParseError,
@@ -2277,6 +2286,10 @@ when not defined(nimscript):
       var i = 0
       while i < n:
         yield decodeAt(base, i)
+
+  func hasHold*(e: Actions): bool =
+    for a in e:
+      if a.isHold: return true
 
   func `==`*(a, b: Actions): bool =
     let ia = int(a)

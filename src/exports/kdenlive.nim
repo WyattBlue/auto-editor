@@ -273,11 +273,18 @@ proc placeClips(k: var Kdenlive, tl: v3, c: int, base, clips: seq[Clip],
   var parity = 0
   var cursors: array[2, int64]
 
-  for ci, clip in clips:
+  for ci, baseClip in clips:
+    var clip = baseClip
+    let effectGroup = tl.effects[clip.effects]
+    let hold = effectGroup.hasHold
+    # A hold is silent, and its picture is a freeze on the entry, which
+    # plays from the source's start.
+    if hold and isAudio: continue
+    let held = clip.offset
+    if hold: clip.offset = 0
     let path = $clip.src[]
     let `in` = k.tcf(clip.offset)
     let `out` = k.tcf(clip.offset + clip.dur - 1)
-    let effectGroup = tl.effects[clip.effects]
 
     var entryIn = clip.offset
     var entryOut = clip.offset + clip.dur - 1
@@ -316,33 +323,44 @@ proc placeClips(k: var Kdenlive, tl: v3, c: int, base, clips: seq[Clip],
       elif isAudio: &"chain{k.audioChainOf[(c, path)]}"
       else: &"chain{k.videoChainOf[(c - k.aChannels, path)]}"
 
-    let entry = element("entry", {"producer": clipProd, "in": k.tcf(entryIn),
-      "out": k.tcf(entryOut)})
-    entry.addProp("kdenlive:id", k.sourceIds[path])
+    # Kdenlive keeps an entry within its source, so a hold longer than that
+    # is several entries of the one frame.
+    var left = entryOut - entryIn + 1
+    var at = tlStart
+    let most = (if hold: max(1'i64, int64(k.pathDuration[path] * k.tb.float) - 1)
+                else: left)
+    while left > 0:
+      let n = min(left, most)
+      let entry = element("entry", {"producer": clipProd, "in": k.tcf(entryIn),
+        "out": k.tcf(entryIn + n - 1)})
+      entry.addProp("kdenlive:id", k.sourceIds[path])
 
-    let fadeIn = (k.tcf(clip.offset), k.tcf(clip.offset + fadeInDur - 1))
-    let fadeOut = (k.tcf(clip.offset + clip.dur - fadeOutDur),
-      k.tcf(clip.offset + clip.dur - 1))
-    if isAudio:
-      k.addAudioEffects(entry, effectGroup, int(clip.dur), `in`, `out`)
-      if fadeInDur > 0:
-        k.addFilter(entry, "volume", [("level", mltFadeAnim("-60", "0", fadeInDur))],
-          fadeIn)
-      if fadeOutDur > 0:
-        k.addFilter(entry, "volume", [("level", mltFadeAnim("0", "-60", fadeOutDur))],
-          fadeOut)
-    else:
-      k.addVideoEffects(entry, effectGroup, int(clip.dur), `in`, `out`)
-      if fadeInDur > 0:
-        k.addFilter(entry, "brightness", [("level", mltFadeAnim("0", "1", fadeInDur))],
-          fadeIn)
-      if fadeOutDur > 0:
-        k.addFilter(entry, "brightness", [("level", mltFadeAnim("1", "0", fadeOutDur))],
-          fadeOut)
+      let fadeIn = (k.tcf(clip.offset), k.tcf(clip.offset + fadeInDur - 1))
+      let fadeOut = (k.tcf(clip.offset + clip.dur - fadeOutDur),
+        k.tcf(clip.offset + clip.dur - 1))
+      if isAudio:
+        k.addAudioEffects(entry, effectGroup, int(clip.dur), `in`, `out`)
+        if fadeInDur > 0:
+          k.addFilter(entry, "volume", [("level", mltFadeAnim("-60", "0", fadeInDur))],
+            fadeIn)
+        if fadeOutDur > 0:
+          k.addFilter(entry, "volume", [("level", mltFadeAnim("0", "-60", fadeOutDur))],
+            fadeOut)
+      else:
+        k.addVideoEffects(entry, effectGroup, int(clip.dur), `in`, `out`)
+        if hold: k.addFilter(entry, "freeze", [("frame", $held)])
+        if fadeInDur > 0:
+          k.addFilter(entry, "brightness", [("level", mltFadeAnim("0", "1", fadeInDur))],
+            fadeIn)
+        if fadeOutDur > 0:
+          k.addFilter(entry, "brightness", [("level", mltFadeAnim("1", "0", fadeOutDur))],
+            fadeOut)
 
-    playlist.add(entry)
-    groupChildren[ci].add(%*{
-      "data": &"{c}:{tlStart}", "leaf": "clip", "type": "Leaf"})
+      playlist.add(entry)
+      groupChildren[ci].add(%*{
+        "data": &"{c}:{at}", "leaf": "clip", "type": "Leaf"})
+      at += n
+      left -= n
 
 proc addSequence(k: var Kdenlive, seqId: string, groups: seq[JsonNode],
     markers: seq[Marker]) =
@@ -426,10 +444,11 @@ proc kdenliveWrite*(output: string, tl: v3) =
 
   var warpedClips: seq[int] = @[]
   for i, clip in clips:
-    for effect in tl.effects[clip.effects]:
-      if effect.kind == actSpeed:
-        warpedClips.add(i)
-        break
+    if not tl.effects[clip.effects].hasHold:
+      for effect in tl.effects[clip.effects]:
+        if effect.kind == actSpeed:
+          warpedClips.add(i)
+          break
   k.addWarpedProducers(tl, clips, warpedClips)
 
   for c in 0 ..< k.nch:

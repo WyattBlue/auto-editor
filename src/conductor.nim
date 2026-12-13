@@ -787,6 +787,8 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
       "cli-multi-src")
 
   warnDrops(tlV3, exportKind)
+  if exportKind.isEditorExport:
+    tlV3.silenceHolds()
 
   case exportKind:
   of exV1, exV2, exV3:
