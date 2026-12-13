@@ -200,6 +200,10 @@ proc rescale*(self: var v3, tb: AVRational) {.raises: [ActionParseError].} =
   for track in self.windows.mitems:
     for w in track.mitems:
       span(w.start, w.dur)
+  for m in self.markers.mitems:
+    # A point stays a point.
+    if m.dur == 0: m.start = at(m.start)
+    else: span(m.start, m.dur)
   self.tb = tb
 
 func hasBaseVideo*(tl: v3): bool {.inline.} =
@@ -507,7 +511,10 @@ proc applyArgs*(tl: var v3, args: mainArgs, audio: AudioSettings) =
   if audio.layout != "":
     tl.layout = initLayout(audio.layout)
   if args.frameRate != AVRational(num: 0, den: 0):
-    tl.tb = args.frameRate
+    # An imported timeline counts in its own rate's frames; one built from
+    # media is already at this rate.
+    try: tl.rescale(args.frameRate)
+    except ActionParseError as e: error e.msg
   if args.background.isSome:
     tl.bg = args.background.get()
 
