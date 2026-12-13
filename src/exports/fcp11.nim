@@ -269,6 +269,11 @@ proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
         point(clip.offset + clip.dur + int64(ceil((srcDur.float - value) / last)),
           srcDur.float, "linear")
     asset.add timemap
+  if slow:
+    # A hold is silent, where the slowed clip standing in for one isn't.
+    let mute = newElement("adjust-volume")
+    mute.attrs = {"amount": "-96dB"}.toXmlAttributes
+    asset.add mute
   (asset, startPoint)
 
 proc addTransition(spine: XmlNode, tl: v3, dissolveId: string,

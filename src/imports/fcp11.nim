@@ -116,6 +116,15 @@ proc clipEffects(r: var Reader, n: XmlNode, inSecs: float64, dur: int64,
           if gain != 1.0:
             acts.add Action(kind: actVolume, kf: @[gain.float32])
       else: discard
+  var hold = false
+  for a in acts:
+    if a.isHold: hold = true
+  if hold:
+    # A hold is silent whatever its volume.
+    var kept: seq[Action]
+    for a in acts:
+      if a.kind != actVolume: kept.add a
+    acts = kept
   r.effectIndex.intern(r.effects, newActions(acts))
 
 proc place(r: var Reader, n: XmlNode, start: int64): (bool, Placed) =
