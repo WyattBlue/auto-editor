@@ -237,11 +237,21 @@ proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
       point(0, clip.offset.float, "linear")
       point(clip.dur, clip.offset.float, "linear")
     elif not map.ramp:
-      point(0, 0.0, "smooth2")
       # A whole frame for the time, so the value follows from it: rounding
       # the time alone would change the slope, which is the speed.
       let t = max(1'i64, int64(srcDur.float / speed))
-      point(t, t.float * speed, "smooth2")
+      if resolve and not slow:
+        # Resolve shows the frame after the one a sped clip is in, where the
+        # render shows the nearest, so its map runs half a media frame late:
+        # a little under, for a clip halfway between two frames to round up.
+        for (time, value) in [(0'i64, 0.0), (t, t.float * speed)]:
+          let p = newElement("timept")
+          p.attrs = {"time": mediaFraction(time.float + 0.49 / speed, tl.tb),
+            "value": mediaFraction(value, tl.tb), "interp": "smooth2"}.toXmlAttributes
+          timemap.add p
+      else:
+        point(0, 0.0, "smooth2")
+        point(t, t.float * speed, "smooth2")
     else:
       point(0, 0.0, "smooth2")
       # Straight lines between frames along the ramp follow it closely;
