@@ -1,6 +1,6 @@
 --- a/source/CMakeLists.txt
 +++ b/source/CMakeLists.txt
-@@ -58,7 +58,7 @@
+@@ -64,7 +64,7 @@
  list(FIND POWER_ALIASES "${SYSPROC}" POWERMATCH)
  list(FIND RISCV64_ALIASES "${SYSPROC}" RISCV64MATCH)
  list(FIND LOONGARCH64_ALIASES "${SYSPROC}" LOONGARCH64MATCH)
@@ -22,26 +22,27 @@
  
 --- a/source/common/cpu.cpp
 +++ b/source/common/cpu.cpp
-@@ -177,6 +177,8 @@
+@@ -152,7 +152,8 @@
  
- uint32_t cpu_detect(bool benableavx512 )
+ uint32_t cpu_detect(bool benableavx512)
  {
+-    (void)benableavx512;
 +    /* No AVX-512 kernels are assembled, see strip_avx512_asm.nim */
 +    benableavx512 = false;
+     uint32_t flags = 0;
  
-     uint32_t cpu = 0;
-     uint32_t eax, ebx, ecx, edx;
+ #ifdef ENABLE_ASSEMBLY
 --- a/source/common/x86/asm-primitives.cpp
 +++ b/source/common/x86/asm-primitives.cpp
-@@ -2359,6 +2359,7 @@
+@@ -2381,6 +2381,7 @@
      }
      if (cpuMask & X265_CPU_AVX512)
      {
 +#if 0 /* not assembled, see strip_avx512_asm.nim */
+         p.pu[LUMA_8x8].sad_x4 = PFX(pixel_sad_x4_8x8_avx512);
          p.cu[BLOCK_16x16].var = PFX(pixel_var_16x16_avx512);
          p.cu[BLOCK_32x32].calcresidual[NONALIGNED] = PFX(getResidual32_avx512);
-         p.cu[BLOCK_32x32].calcresidual[ALIGNED] = PFX(getResidual_aligned32_avx512);
-@@ -3193,6 +3194,7 @@
+@@ -3233,6 +3234,7 @@
          p.chroma[X265_CSP_I422].cu[BLOCK_422_32x64].sse_pp = (pixel_sse_t)PFX(pixel_ssd_32x64_avx512);
          p.planecopy_sp_shl = PFX(upShift_16_avx512);
  
@@ -49,15 +50,15 @@
      }
  #endif
  }
-@@ -4744,6 +4746,7 @@
+@@ -4806,6 +4808,7 @@
      }
      if (cpuMask & X265_CPU_AVX512)
      {
 +#if 0 /* not assembled, see strip_avx512_asm.nim */
-         p.pu[LUMA_32x8].sad = PFX(pixel_sad_32x8_avx512);
-       //  p.pu[LUMA_32x16].sad = PFX(pixel_sad_32x16_avx512);
-         p.pu[LUMA_32x24].sad = PFX(pixel_sad_32x24_avx512);
-@@ -5434,6 +5437,7 @@
+ #if X86_64
+         p.cu[BLOCK_64x64].intra_pred[PLANAR_IDX] = PFX(intra_pred_planar64_avx512);
+         p.cu[BLOCK_64x64].intra_pred[DC_IDX] = PFX(intra_pred_dc64_avx512);
+@@ -5512,6 +5515,7 @@
          p.cu[BLOCK_16x16].count_nonzero = PFX(count_nonzero_16x16_avx512);
          p.cu[BLOCK_32x32].count_nonzero = PFX(count_nonzero_32x32_avx512);
  

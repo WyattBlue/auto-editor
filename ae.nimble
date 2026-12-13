@@ -241,8 +241,8 @@ let x264 = Package(
 )
 let x265 = Package(
   name: "x265",
-  sourceUrl: "https://github.com/Multicorewareinc/x265/releases/download/4.3/x265_4.3.tar.gz",
-  sha256: "83c53e4c8bbb8f1e33ed59e10a7d621d1d7801ca853910c3eb41f038b8ffb121",
+  sourceUrl: "https://github.com/Multicorewareinc/x265/releases/download/4.4/x265_4.4.tar.gz",
+  sha256: "b33b181351b004994cc02a92b4d24f389c2d666caf5edb8a96a43422e0989aee",
   buildSystem: "x265",
   ffFlag: "--enable-libx265"
 )
