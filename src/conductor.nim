@@ -201,17 +201,25 @@ type OutputPlan* = object
   dropsVideo*: bool ## the named container can't hold the timeline's video
 
 func planOutput*(userOut: string, `export`: ExportKind, path: string,
-    isUrl, hasVideo, device: bool): OutputPlan {.raises: [AutoEditorError].} =
+    isUrl, hasVideo, device: bool, intoDir = false): OutputPlan
+    {.raises: [AutoEditorError].} =
   ## Where an export goes and as what, from `--output` (`userOut`), the
-  ## input's `path`, and whether `userOut` is a `device` (or pipe).
+  ## input's `path`, and whether `userOut` is a `device` (or pipe), or a
+  ## directory to put the default name in (`intoDir`).
   var dir, name, ext: string
-  let device = device and userOut != "" and userOut != "-"
+  let unnamed = userOut == "" or userOut == "-" or intoDir
+  let device = device and not unnamed
   if device:
     ext = agSplitFile(userOut).ext
-  elif userOut == "" or userOut == "-":
+  elif unnamed:
     if path == "":
-      error "`--output` must be set." # When a timeline file is the input.
+      # When a timeline file is the input.
+      if intoDir:
+        error &"`--output` is a directory, name a file in it: {userOut}"
+      error "`--output` must be set."
     (dir, name, ext) = agSplitFile(path)
+    if intoDir:
+      dir = userOut
     if isUrl:
       ext = "" # Don't inherit the downloaded file's container.
   else:
@@ -242,7 +250,7 @@ func planOutput*(userOut: string, `export`: ExportKind, path: string,
   # gained a video layer would silently lose it: exportExt prefers mp4. If the
   # user named the file, keep their choice and say what is being dropped.
   let fitted = exportExt(ext, myExport, hasVideo)
-  if myExport == exDefault and fitted != ext and userOut != "" and userOut != "-" and
+  if myExport == exDefault and fitted != ext and not unnamed and
       agSplitFile(userOut).ext != "":
     result.dropsVideo = true
   else:
@@ -254,7 +262,7 @@ func planOutput*(userOut: string, `export`: ExportKind, path: string,
     # A device keeps its name; the format comes from what a file would be.
     (result.path, result.formatName) = (userOut, "x" & ext)
   else:
-    result.path = (if userOut == "": &"{root}_ALTERED{ext}" else: &"{root}{ext}")
+    result.path = (if unnamed: &"{root}_ALTERED{ext}" else: &"{root}{ext}")
     result.formatName = result.path
 
 type DeviceMux* = object
@@ -276,8 +284,11 @@ func deviceMux*(format: string, pipe, faststart, noFragmented: bool): DeviceMux
 
 proc setOutput(userOut: string, `export`: ExportKind, path: string,
     isUrl, hasVideo: bool): OutputPlan {.raises: [AutoEditorError].} =
+  # Splitting a directory as if it were a file would write beside it.
+  let intoDir = userOut != "" and userOut != "-" and
+    (userOut[^1] in {'/', '\\'} or dirExists(userOut))
   result = planOutput(userOut, `export`, path, isUrl, hasVideo,
-    device = isDevicePath(userOut))
+    device = isDevicePath(userOut), intoDir = intoDir)
   if result.dropsVideo:
     warning &"{agSplitFile(userOut).ext} can't hold a video stream; it will be dropped"
 
