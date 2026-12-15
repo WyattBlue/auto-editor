@@ -20,6 +20,36 @@ index f5e1fbb..fb4ca4c 100755
      gmp
      libaribb24
      libastcenc
+diff --git a/libavcodec/aac/aacdec_dsp_template.c b/libavcodec/aac/aacdec_dsp_template.c
+--- a/libavcodec/aac/aacdec_dsp_template.c
++++ b/libavcodec/aac/aacdec_dsp_template.c
+@@ -201,9 +201,23 @@
+ 
+             if (decode) {
+                 // ar filter
+-                for (m = 0; m < size; m++, start += inc)
+-                    for (i = 1; i <= FFMIN(m, order); i++)
+-                        coef[start] -= AAC_MUL26((INTFLOAT)coef[start - i * inc], lpc[i - 1]);
++                // Newest tap last, split over two accumulators, so only one
++                // multiply-add sits between consecutive outputs instead of
++                // the whole filter order.
++                for (m = 0; m < size; m++, start += inc) {
++                    const int n = FFMIN(m, order);
++                    UINTFLOAT acc0 = coef[start], acc1 = 0;
++                    for (i = n; i > 2; i -= 2) {
++                        acc0 -= AAC_MUL26((INTFLOAT)coef[start - i * inc], lpc[i - 1]);
++                        acc1 -= AAC_MUL26((INTFLOAT)coef[start - (i - 1) * inc], lpc[i - 2]);
++                    }
++                    if (i == 2)
++                        acc0 -= AAC_MUL26((INTFLOAT)coef[start - 2 * inc], lpc[1]);
++                    acc0 += acc1;
++                    if (n)
++                        acc0 -= AAC_MUL26((INTFLOAT)coef[start - inc], lpc[0]);
++                    coef[start] = acc0;
++                }
+             } else {
+                 // ma filter
+                 for (m = 0; m < size; m++, start += inc) {
 diff --git a/libavcodec/libx264.c b/libavcodec/libx264.c
 --- a/libavcodec/libx264.c
 +++ b/libavcodec/libx264.c
