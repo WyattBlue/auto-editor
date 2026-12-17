@@ -250,8 +250,7 @@ proc resetDeint(st: DecState) =
   st.deint.cleanup()
   st.deint = nil
   st.deintDone = false
-  if st.deintNext != nil:
-    av_frame_free(addr st.deintNext)
+  av_frame_free(addr st.deintNext)
 
 type VideoSources* = ref object
   ## Each source's decoders, with the frame each last gave, and its decoded
@@ -262,11 +261,9 @@ type VideoSources* = ref object
   srcs: Table[ptr string, SrcState]
 
 proc free(s: SrcState) =
-  if s.still != nil:
-    av_frame_free(addr s.still)
+  av_frame_free(addr s.still)
   for d in s.decoders:
-    if d.held != nil:
-      av_frame_free(addr d.held)
+    av_frame_free(addr d.held)
     d.resetDeint()
     avcodec_free_context(addr d.decoder)
     if d.ownsCn: d.cn.close()
@@ -451,8 +448,7 @@ proc reformat*(frame: ptr AVFrame, format: AVPixelFormat, width: cint = 0,
 
   ret = sws_scale_frame(swsCtx, newFrame, frame)
 
-  if ownedCtx != nil:
-    sws_free_context(addr ownedCtx)
+  sws_free_context(addr ownedCtx)
 
   if ret < 0:
     error "Failed to scale frame"
@@ -2086,7 +2082,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           ss.observedKeyframes.add frameIndex
 
       if foundFrame and holdPastEnd:
-        if lastGood != nil: av_frame_free(addr lastGood)
+        av_frame_free(addr lastGood)
         lastGood = av_frame_clone(frame)
 
       if foundFrame:
@@ -2144,7 +2140,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       # Another layer sharing this (src, index) reuses it this timeline frame.
       decodedCache[cacheKey] = av_frame_clone(frame)
 
-    if lastGood != nil: av_frame_free(addr lastGood)
+    av_frame_free(addr lastGood)
     st.frameIndex = frameIndex
     st.seekThreshold = seekThreshold
     st.seekFrame = seekFrame
@@ -2155,9 +2151,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       # Hold the frame so a later monotonic-forward request
       # that the overshooting decoder has already passed can reuse it (see the
       # reuse check at the top) instead of seeking backward.
-      if st.held != nil:
-        var old = st.held
-        av_frame_free(addr old)
+      var old = st.held
+      av_frame_free(addr old)
       st.held = av_frame_clone(frame)
     return (frame, didDecode or fromHeld)
 
@@ -2389,7 +2384,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     ## `overlayFrame` has it.
     var (top, topDidDecode) = decodeClipFrame(o)
     if not topDidDecode or top == nil or top.width <= 0 or top.height <= 0:
-      if top != nil: av_frame_free(addr top)
+      av_frame_free(addr top)
       return nil
     # Effects run at native size; overlayFrame scales (in full chroma).
     top = applyEffects(top, o.effects, o.local, o.dur, isOverlay = true,
@@ -2598,10 +2593,10 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
                 else: overlayObj(below, objList[m])
               if f == nil: f = av_frame_clone(below)
               if objList[m].incoming:
-                if toF != nil: av_frame_free(addr toF)
+                av_frame_free(addr toF)
                 toF = f
               else:
-                if fromF != nil: av_frame_free(addr fromF)
+                av_frame_free(addr fromF)
                 fromF = f
             if fromF == nil: fromF = av_frame_clone(below)
             if toF == nil: toF = av_frame_clone(below)

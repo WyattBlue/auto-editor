@@ -273,8 +273,7 @@ proc emit*(g: var GapFiller, pkt: ptr AVPacket) =
   av_packet_free(addr g.pending)
 
 proc close*(g: var GapFiller) =
-  if g.pending != nil:
-    av_packet_free(addr g.pending)
+  av_packet_free(addr g.pending)
 
 # The capture devices hold little: dshow drops once its rtbufsize fills and
 # alsa overruns, so a consumer stall longer than that silently loses audio
@@ -317,8 +316,7 @@ proc readerLoop(a: ptr MicReaderArgs) {.thread.} =
         av_packet_unref(pkt)
   if pkt == nil:
     a.err = AVERROR(ENOMEM)
-  else:
-    av_packet_free(addr pkt)
+  av_packet_free(addr pkt)
   a.packets.send(nil) # end sentinel
 
 proc newMicReader*(input: MicInput, stop: ptr bool): MicReader =
@@ -359,9 +357,8 @@ proc close*(r: MicReader) =
   while true:
     let (ok, p) = r.args.packets.tryRecv()
     if not ok: break
-    if p != nil:
-      var pkt = p
-      av_packet_free(addr pkt)
+    var pkt = p
+    av_packet_free(addr pkt)
   r.args.packets.close()
   r.finished = true
 

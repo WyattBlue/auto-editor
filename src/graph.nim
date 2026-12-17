@@ -18,11 +18,9 @@ proc newGraph*(): Graph =
 proc cleanup*(graph: Graph) =
   if graph == nil:
     return
-  if graph.recvFrame != nil:
-    av_frame_free(addr graph.recvFrame)
-  if graph.graph != nil:
-    avfilter_graph_free(addr graph.graph)
-    graph.nodes.setLen(0)
+  av_frame_free(addr graph.recvFrame)
+  avfilter_graph_free(addr graph.graph)
+  graph.nodes.setLen(0)
 
 proc add*(graph: Graph, name: string, filterArgs: string = ""): ptr AVFilterContext =
   if graph.configured:

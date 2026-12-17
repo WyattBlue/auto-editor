@@ -189,8 +189,7 @@ proc close(pump: var FramePump) =
   av_frame_free(addr pump.frame)
   sws_free_context(addr pump.graySws)
   av_frame_free(addr pump.grayFrame)
-  if pump.processor.codecCtx != nil:
-    avcodec_free_context(addr pump.processor.codecCtx)
+  avcodec_free_context(addr pump.processor.codecCtx)
 
 proc next(pump: var FramePump): bool =
   ## Put the next frame in `pump.frame`; false once the stream is over.
@@ -374,8 +373,7 @@ proc close(pool: var FilterPool) =
     av_frame_free(addr slot.src)
     av_frame_free(addr slot.dst)
   for i in 0 .. pool.helpers:
-    if pool.graphs[i] != nil:
-      avfilter_graph_free(addr pool.graphs[i])
+    avfilter_graph_free(addr pool.graphs[i])
   deinitCond(pool.wake)
   deinitCond(pool.done)
   deinitLock(pool.lock)

@@ -286,8 +286,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         audioFrameIters.add(audioFrameIter)
 
   defer:
-    if vEncCtx != nil:
-      avcodec_free_context(addr vEncCtx)
+    avcodec_free_context(addr vEncCtx)
     for aEncCtx in audioEncoders:
       avcodec_free_context(addr aEncCtx)
 
@@ -336,7 +335,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   var imageSourceCtx: ptr AVFormatContext = nil
   var ownsImageSourceCtx = false
   defer:
-    if ownsImageSourceCtx and imageSourceCtx != nil:
+    if ownsImageSourceCtx:
       avformat_close_input(addr imageSourceCtx)
 
   var outPacket = av_packet_alloc()
@@ -428,8 +427,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   defer: # packets an error left waiting; the loop empties it otherwise
     while frameQueue.len > 0:
       var item = frameQueue.pop()
-      if item.packet != nil:
-        av_packet_free(addr item.packet)
+      av_packet_free(addr item.packet)
 
   # Each audio stream encodes on a thread of its own, beside the video and the
   # other streams, fed ahead of the video so it has work while the video does.

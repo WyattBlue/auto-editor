@@ -218,8 +218,7 @@ proc transcodeAudio*(inputPath, outputPath: string, streamIndex: int32,
     if headerWritten:
       outputCtx.close()
     else:
-      if outputCtx.pb != nil:
-        discard avio_closep(addr outputCtx.pb)
+      discard avio_closep(addr outputCtx.pb)
       avformat_free_context(outputCtx)
 
   let (encoder, encoderCtx) =
@@ -245,9 +244,7 @@ proc transcodeAudio*(inputPath, outputPath: string, streamIndex: int32,
   var audioBuffer = initAudioBuffer(
     encoderCtx.sample_fmt, encoderCtx.ch_layout.nb_channels, frameSize
   )
-  defer:
-    if audioBuffer.fifo != nil:
-      av_audio_fifo_free(audioBuffer.fifo)
+  defer: av_audio_fifo_free(audioBuffer.fifo)
 
   var layoutRef: ref AVChannelLayout
   new(layoutRef)

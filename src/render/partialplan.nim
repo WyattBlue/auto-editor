@@ -451,10 +451,10 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
       if frame == nil or packet == nil:
         error &"Could not allocate partial-lossless {label} frame/packet"
     defer:
-      if encoder != nil: avcodec_free_context(addr encoder)
-      if packet != nil: av_packet_free(addr packet)
-      if frame != nil: av_frame_free(addr frame)
-      if decoder != nil: avcodec_free_context(addr decoder)
+      avcodec_free_context(addr encoder)
+      av_packet_free(addr packet)
+      av_frame_free(addr frame)
+      avcodec_free_context(addr decoder)
       if stats.encodeSpans > 0: encInput.close()
 
     # Runs of consecutive encode spans: each one's first and last span.
@@ -579,8 +579,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
                 frame.format = encoder.pix_fmt.cint
                 frame.color_range = encoder.color_range
               src = frame.reformat(encoder.pix_fmt)
-              if lastDecoded != nil:
-                av_frame_free(addr lastDecoded)
+              av_frame_free(addr lastDecoded)
               lastDecoded = av_frame_clone(src)
               # Like the normal renderer, a frame with no picture of its own,
               # as before a stream that starts late, shows the next one decoded.
@@ -617,8 +616,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
               yield slot
             if src != frame and src != lastDecoded:
               av_frame_free(addr src)
-          if lastDecoded != nil:
-            av_frame_free(addr lastDecoded)
+          av_frame_free(addr lastDecoded)
           # A drained decoder gives nothing more until it's flushed.
           if flushed: decodedTo = -1
 

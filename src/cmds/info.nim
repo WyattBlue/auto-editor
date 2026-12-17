@@ -202,8 +202,7 @@ proc hwDeviceAvailable(t: AVHWDeviceType): bool =
     return hwDeviceCache[t]
   var ctx: ptr AVBufferRef = nil
   let ok = av_hwdevice_ctx_create(addr ctx, t, nil, nil, 0) >= 0
-  if ctx != nil:
-    av_buffer_unref(addr ctx)
+  av_buffer_unref(addr ctx)
   hwDeviceCache[t] = ok
   return ok
 

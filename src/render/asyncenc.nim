@@ -55,12 +55,10 @@ proc encodeLoop(j: ptr EncoderJob) {.thread.} =
         pkt = nil
       if failed:
         j.packets.send(nil) # stop the consumer now; keep taking frames
-    if frame != nil:
-      av_frame_free(addr frame)
+    av_frame_free(addr frame)
     if flush:
       break
-  if pkt != nil:
-    av_packet_free(addr pkt)
+  av_packet_free(addr pkt)
   if not failed:
     j.packets.send(nil)
 

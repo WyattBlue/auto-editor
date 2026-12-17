@@ -586,8 +586,7 @@ proc seek*(container: InputContainer, offset: int64, stream: ptr AVStream = nil)
   # Callers need to call `avcodec_flush_buffers()` after.
 
 proc close*(container: InputContainer) =
-  if container.packet != nil:
-    av_packet_free(addr container.packet)
+  av_packet_free(addr container.packet)
   avformat_close_input(addr container.formatContext)
 
 type MediaCache* = ref object
@@ -969,14 +968,12 @@ proc close*(outputCtx: ptr AVFormatContext) =
     error &"Could not finalize output (disk full?): {av_err2str(ret)}"
 
 proc close*(self: OutputContainer) =
-  if self.packet != nil:
-    av_packet_free(addr self.packet)
+  av_packet_free(addr self.packet)
   close(self.formatCtx)
 
 proc abandon*(self: OutputContainer) =
   ## Free a container that was never started, writing nothing.
-  if self.packet != nil:
-    av_packet_free(addr self.packet)
+  av_packet_free(addr self.packet)
   avformat_free_context(self.formatCtx)
 
 

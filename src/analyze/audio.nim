@@ -118,13 +118,9 @@ proc newAudioIterator(sampleRate: cint, channelLayout: ptr AVChannelLayout,
     error "Could not allocate read buffer"
 
 proc cleanup(iter: AudioIterator) =
-  if iter.fifo != nil:
-    av_audio_fifo_free(iter.fifo)
-    iter.fifo = nil
-
-  if iter.readBuffer != nil:
-    av_freep(addr iter.readBuffer)
-    iter.readBuffer = nil
+  av_audio_fifo_free(iter.fifo)
+  iter.fifo = nil
+  av_freep(addr iter.readBuffer)
 
 proc writeFrame(iter: AudioIterator, frame: ptr AVFrame) =
   try:

@@ -17,9 +17,8 @@ type AudioResampler* = object
 
 proc `=destroy`*(resampler: AudioResampler) =
   # A custom destroy hook skips field destruction, so release fields here.
-  if resampler.graph != nil:
-    var graph = resampler.graph
-    avfilter_graph_free(addr graph)
+  var graph = resampler.graph
+  avfilter_graph_free(addr graph)
   `=destroy`(resampler.layout)
   `=destroy`(resampler.templateLayout)
 

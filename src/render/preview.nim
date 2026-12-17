@@ -183,9 +183,9 @@ proc close*(r: PreviewRender) =
     # Frames already resampled come out first.
     while not finished(r.audio):
       var (frame, _) = r.audio()
-      if frame != nil: av_frame_free(addr frame)
-  if r.encoder != nil: avcodec_free_context(addr r.encoder)
-  if r.output.formatCtx != nil: r.output.abandon()
+      av_frame_free(addr frame)
+  avcodec_free_context(addr r.encoder)
+  r.output.abandon()
   for i in r.sourceEffects ..< r.renderTl.effects.len:
     r.renderTl.effects[i].free()
   freeActions(r.args, r.tl)
