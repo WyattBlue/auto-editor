@@ -80,7 +80,6 @@ jobs:
         include:
           - os: ubuntu-24.04
           - os: ubuntu-24.04-arm
-          - os: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -94,7 +93,6 @@ jobs:
           name: deps
           path: ffmpeg_sources
       - name: Install Homebrew
-        if: runner.os != 'macOS'
         run: |
           /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
           echo "/home/linuxbrew/.linuxbrew/bin" >> $GITHUB_PATH
@@ -108,8 +106,6 @@ jobs:
             sudo apt-get install -y build-essential pkg-config nasm git gperf fonts-dejavu-core
           elif [ "${{ matrix.os }}" = "ubuntu-24.04-arm" ]; then
             sudo apt-get install -y build-essential pkg-config git gperf fonts-dejavu-core
-          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
-            echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> $GITHUB_ENV
           fi
           echo "DISABLE_VPX=1" >> $GITHUB_ENV
           echo "DISABLE_SVTAV1=1" >> $GITHUB_ENV
