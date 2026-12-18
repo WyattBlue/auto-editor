@@ -10,7 +10,18 @@ import ./util/rules
 {.emit: """/*INCLUDESECTION*/
 #include <libavcodec/avcodec.h>
 #include <libavutil/opt.h>
+/* x265 4.4 also names these picture structures, with other values. */
+#define PIC_STRUCT_AUTO X264_PIC_STRUCT_AUTO
+#define PIC_STRUCT_TOP_BOTTOM X264_PIC_STRUCT_TOP_BOTTOM
+#define PIC_STRUCT_BOTTOM_TOP X264_PIC_STRUCT_BOTTOM_TOP
+#define PIC_STRUCT_TOP_BOTTOM_TOP X264_PIC_STRUCT_TOP_BOTTOM_TOP
+#define PIC_STRUCT_BOTTOM_TOP_BOTTOM X264_PIC_STRUCT_BOTTOM_TOP_BOTTOM
 #include <x264.h>
+#undef PIC_STRUCT_AUTO
+#undef PIC_STRUCT_TOP_BOTTOM
+#undef PIC_STRUCT_BOTTOM_TOP
+#undef PIC_STRUCT_TOP_BOTTOM_TOP
+#undef PIC_STRUCT_BOTTOM_TOP_BOTTOM
 #if __has_include(<x265.h>)
 #include <x265.h>
 #endif
