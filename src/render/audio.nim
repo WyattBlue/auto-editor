@@ -125,6 +125,10 @@ proc toInt16(frame: ptr AVFrame, srcStart, count: int, dst: var seq[int16],
   let planar = fmt in [AV_SAMPLE_FMT_S16P.cint, AV_SAMPLE_FMT_S32P.cint,
     AV_SAMPLE_FMT_FLTP.cint]
   template convert(T: typedesc, sample: untyped) =
+    if count <= 0: return true
+    # Through a local, since a store could alias the seq's payload pointer
+    # and force a reload each sample.
+    let dp = cast[ptr UncheckedArray[int16]](addr dst[dstStart * dstChannels])
     for ch in 0 ..< min(frameChannels, dstChannels):
       let plane = (if planar: ch else: 0)
       if frame.data[plane] != nil:
@@ -134,7 +138,7 @@ proc toInt16(frame: ptr AVFrame, srcStart, count: int, dst: var seq[int16],
           else: (srcStart * frameChannels + ch, frameChannels)
         for i in 0 ..< count:
           let x {.inject.} = src[first + i * step]
-          dst[(dstStart + i) * dstChannels + ch] = sample
+          dp[i * dstChannels + ch] = sample
   if fmt == AV_SAMPLE_FMT_S16.cint and frameChannels == dstChannels:
     if count > 0:
       copyMem(addr dst[dstStart * dstChannels],
@@ -512,12 +516,13 @@ proc applyVolume(data: var seq[int16], act: Action, channels: int, sr: cint,
     return
   let ramp = act.ramp(act.kf, act.kt, AnimSpan(len: frames, perSec: sr.float64,
     perFrame: sr.float64 / fps))
+  let dp = cast[ptr UncheckedArray[int16]](addr data[0])
   for i in 0 ..< frames:
     let gain = ramp.at(i)
     if gain != 1.0'f32:
       for ch in 0 ..< channels:
         let idx = i * channels + ch
-        data[idx] = clamp16(int32(round(data[idx].float32 * gain)))
+        dp[idx] = clamp16(int32(round(dp[idx].float32 * gain)))
 
 const rampBlock = 1024 # input samples between tempo changes in a ramp
 
@@ -818,6 +823,9 @@ proc mixClipPart(acc: var seq[int32], data: openArray[int16],
     first + data.len div sourceChannels)
   if hi <= lo:
     return
+  # Through a local, since a store could alias the seq's payload pointer and
+  # force a reload each sample.
+  let ap = cast[ptr UncheckedArray[int32]](addr acc[0])
 
   template mixScaled(i: int) =
     block:
@@ -838,7 +846,7 @@ proc mixClipPart(acc: var seq[int32], data: openArray[int16],
       for ch in 0 ..< targetChannels:
         let sc = sourceChannel(sourceChannels, ch)
         if sc >= 0:
-          acc[baseIndex + ch] += int32(round(data[
+          ap[baseIndex + ch] += int32(round(data[
               (i - first) * sourceChannels + sc].float32 * gain * dg))
 
   if duckEnv.len > 0:
@@ -856,14 +864,14 @@ proc mixClipPart(acc: var seq[int32], data: openArray[int16],
     let dst = (startSample + a - accStart) * targetChannels
     let src = (a - first) * sourceChannels
     for k in 0 ..< (b - a) * targetChannels:
-      acc[dst + k] += int32(data[src + k])
+      ap[dst + k] += int32(data[src + k])
   else:
     for i in a ..< b:
       let baseIndex = (startSample + i - accStart) * targetChannels
       for ch in 0 ..< targetChannels:
         let sc = sourceChannel(sourceChannels, ch)
         if sc >= 0:
-          acc[baseIndex + ch] += int32(data[(i - first) * sourceChannels + sc])
+          ap[baseIndex + ch] += int32(data[(i - first) * sourceChannels + sc])
   for i in b ..< hi:
     mixScaled(i)
 
@@ -1115,9 +1123,13 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
         let emitEnd = off + emitFrames
         while off < emitEnd:
           let cf = min(frameSize, emitEnd - off)
-          var chunk = newSeq[int16](cf * targetChannels)
+          var chunk = newSeqUninit[int16](cf * targetChannels)
+          # Through locals: this iterator's variables live in its environment,
+          # which each store could alias, forcing a reload every sample.
+          let cp = cast[ptr UncheckedArray[int16]](addr chunk[0])
+          let ap = cast[ptr UncheckedArray[int32]](addr acc[off * targetChannels])
           for k in 0 ..< cf * targetChannels:
-            chunk[k] = clamp16(acc[off * targetChannels + k])
+            cp[k] = clamp16(ap[k])
           off += cf
           yield chunk
         bufStart += emitFrames
