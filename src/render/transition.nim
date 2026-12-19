@@ -262,16 +262,20 @@ proc blurAcross(src: ptr Img, rx, xLo, xHi: int): Img =
   let dst = addr result
   let n = 2 * rx + 1
   eachRows(h, proc (y0, y1: int) {.closure, gcsafe.} =
+    # Locals, since a byte store could alias the captures and force each to
+    # be reloaded.
+    let (sp, dp, w, rx, n, xLo, xHi) = (src[].pixels, dst[].pixels, w, rx, n,
+      xLo, xHi)
     for y in y0 ..< y1:
       let row = y * w * 3
       for ch in 0 .. 2:
         var s = 0
         for k in xLo - rx .. xLo + rx:
-          s += src.px[row + clamp(k, 0, w - 1) * 3 + ch].int
+          s += sp[row + clamp(k, 0, w - 1) * 3 + ch].int
         for x in xLo .. xHi:
-          dst.px[row + x * 3 + ch] = uint8((s + n div 2) div n)
-          s += src.px[row + min(x + rx + 1, w - 1) * 3 + ch].int -
-            src.px[row + max(x - rx, 0) * 3 + ch].int)
+          dp[row + x * 3 + ch] = uint8((s + n div 2) div n)
+          s += sp[row + min(x + rx + 1, w - 1) * 3 + ch].int -
+            sp[row + max(x - rx, 0) * 3 + ch].int)
 
 proc boxBlur(im: Img, rx, ry: int): Img =
   ## A box blur `rx` pixels across and `ry` down, by running sums.

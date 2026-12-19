@@ -175,28 +175,34 @@ proc applyConvolve*(data: var seq[int16], path: string, channels: int, sr: cint)
   for i in 0 ..< channels:
     if used[i]: x[i] = newSeq[AVComplexFloat](bins)
   var acc = newSeq[AVComplexFloat](bins)
+  # Through locals, since a store could alias a seq's payload pointer and
+  # force a reload each pass, which keeps the loops from vectorizing.
+  let src = cast[ptr UncheckedArray[int16]](data[0].addr)
+  let bp = cast[ptr UncheckedArray[float32]](buf[0].addr)
+  let ap = cast[ptr UncheckedArray[AVComplexFloat]](acc[0].addr)
 
   var pos = 0
   while pos < frames:
     let count = min(sp.blockLen, frames - pos)
     for i in 0 ..< channels:
       if not used[i]: continue
-      for k in 0 ..< n:
-        buf[k] = (if k < count: data[(pos + k) * channels + i].float32 / 32768'f32
-                  else: 0'f32)
+      for k in 0 ..< count:
+        bp[k] = src[(pos + k) * channels + i].float32 / 32768'f32
+      for k in count ..< n: bp[k] = 0'f32
       fwdFn(fwd, addr x[i][0], addr buf[0], sizeof(float32))
     for o in 0 ..< channels:
       for b in 0 ..< bins: acc[b] = AVComplexFloat()
       var any = false
       for i in 0 ..< channels:
-        let h {.cursor.} = sp.h[o][i]
-        if h.len == 0: continue
+        if sp.h[o][i].len == 0: continue
         any = true
+        let hp = cast[ptr UncheckedArray[AVComplexFloat]](sp.h[o][i][0].addr)
+        let xp = cast[ptr UncheckedArray[AVComplexFloat]](x[i][0].addr)
         for b in 0 ..< bins:
-          let xr = x[i][b].re
-          let xi = x[i][b].im
-          acc[b].re += xr * h[b].re - xi * h[b].im
-          acc[b].im += xr * h[b].im + xi * h[b].re
+          let xr = xp[b].re
+          let xi = xp[b].im
+          ap[b].re += xr * hp[b].re - xi * hp[b].im
+          ap[b].im += xr * hp[b].im + xi * hp[b].re
       if not any: continue
       invFn(inv, addr buf[0], addr acc[0], sizeof(AVComplexFloat))
       for k in 0 ..< min(n, frames - pos):
