@@ -763,6 +763,11 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
   usePath = built.usePath
   mi = built.mi
 
+  # Before the output is planned: stats write none, so need no name for one.
+  if args.preview:
+    preview(tlV3, built.media, built.lengths)
+    return
+
   var exportKind: ExportKind
   var formatName: string
   var tlName: string
@@ -779,10 +784,6 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     fcpVersion = args.`export`.version
     let plan = setOutput(args.output, exportKind, usePath, args.urlInput, hasVideo)
     (output, formatName) = (plan.path, plan.formatName)
-
-  if args.preview:
-    preview(tlV3, built.media, built.lengths)
-    return
 
   # Writing over a file while it's still being read loses it.
   if output != "-" and fileExists(output):
