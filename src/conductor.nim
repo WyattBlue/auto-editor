@@ -506,6 +506,7 @@ type BuiltTimeline* = object
   usePath*: string ## the media input to name outputs after, if any
   mi*: MediaInfo
   lengths*: MediaLengths ## of the inputs whose length the edit had to find
+  media*: seq[string] ## the inputs read as media, in order; none if the timeline was imported
 
 proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
     interner: var StringInterner, bar: Bar, probes: Probes = nil): BuiltTimeline =
@@ -515,6 +516,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
   var usePath = ""
   var mi: MediaInfo
   var lengths = (if probes != nil: probes.lengths else: default(MediaLengths))
+  var media: seq[string]
   var markersPlaced = false
   if args.inputs.len == 0 and not stdin.isatty():
     let stdinContent = readAll(stdin)
@@ -545,6 +547,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
       usePath = input.changeFileExt(".fcpxml")
     else:
       usePath = input
+      media = args.inputs
       var tb = AVRational(num: 30, den: 1)
       if args.frameRate != AVRational(num: 0, den: 0):
         tb = args.frameRate
@@ -685,7 +688,8 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
   if args.markers.len > 0 and not markersPlaced:
     warning "Markers in source time only apply to media inputs; left out"
   if probes != nil: probes.lengths = lengths
-  BuiltTimeline(tl: tlV3, usePath: usePath, mi: mi, lengths: lengths)
+  BuiltTimeline(tl: tlV3, usePath: usePath, mi: mi, lengths: lengths,
+    media: media)
 
 type EditPlan* = object
   ## Every cut of an edit, without rendering it.
@@ -777,7 +781,7 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     (output, formatName) = (plan.path, plan.formatName)
 
   if args.preview:
-    preview(tlV3, built.lengths)
+    preview(tlV3, built.media, built.lengths)
     return
 
   # Writing over a file while it's still being read loses it.

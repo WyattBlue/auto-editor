@@ -1,3 +1,4 @@
+import std/algorithm
 from std/math import round, ceil
 
 # As slow as the fastest speed is fast, for a clip whose length comes from
@@ -28,6 +29,9 @@ func clipBounds*[T: SomeInteger](startFrame, endFrame: T, speed: float64): (T, T
 
 func cutLengths*[T: SomeInteger](clipSpans: openArray[(T, T)], inLen: T): seq[T] =
   ## Gaps between kept source-domain spans, plus the leading and trailing gap.
+  if clipSpans.len == 0 and inLen > 0:
+    return @[inLen]
+
   if clipSpans.len > 0 and clipSpans[0][0] > 0:
     result.add clipSpans[0][0]
 
@@ -40,3 +44,51 @@ func cutLengths*[T: SomeInteger](clipSpans: openArray[(T, T)], inLen: T): seq[T]
     let trailingCut = inLen - clipSpans[^1][1]
     if trailingCut > 0:
       result.add trailingCut
+
+func chunkCuts*[T: SomeInteger](chunks: openArray[(T, T, bool)],
+    inLens: openArray[T]): seq[T] =
+  ## The cuts of a linear edit, from its chunks as (start, end, kept) and
+  ## each input's length. Every input's chunks count from its own frame 0,
+  ## one input after another. Clips can't give these: a clip's offset is
+  ## rounded after dividing by its speed, so its source span is a guess.
+  var spans: seq[(T, T)]
+  var input = 0
+  var prevEnd = T(0)
+
+  template closeInput() =
+    result.add cutLengths(spans,
+      if input < inLens.len: inLens[input] else: prevEnd)
+
+  for (start, stop, kept) in chunks:
+    if start == 0 and prevEnd > 0:
+      closeInput()
+      spans.setLen 0
+      inc input
+    prevEnd = stop
+    if kept:
+      spans.add (start, stop)
+  closeInput()
+
+func clipCuts*[T: SomeInteger](clips: openArray[(T, T, float64)], inLen: T): seq[T] =
+  ## The cuts one source's clips leave in it, from each clip's (offset,
+  ## length, speed), in any order. An offset is the source frame divided by
+  ## the speed, then rounded, so where a clip starts is only known to within
+  ## `speed` frames: a gap before it shorter than that may be no gap at all,
+  ## and isn't counted. At speed 0 a clip holds the frame at its offset.
+  var spans: seq[(T, T, float64)]
+  for (offset, dur, speed) in clips:
+    if speed == 0:
+      spans.add (offset, offset + 1, 0.0)
+    else:
+      spans.add (T(round(offset.float64 * speed)),
+        T(round((offset + dur).float64 * speed)), speed)
+  spans.sort(proc(a, b: (T, T, float64)): int = cmp(a[0], b[0]))
+
+  var reached = T(0)
+  for (start, stop, slack) in spans:
+    let gap = start - reached
+    if gap > 0 and gap.float64 >= slack:
+      result.add gap
+    reached = max(reached, stop)
+  if inLen > reached:
+    result.add inLen - reached

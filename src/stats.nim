@@ -2,7 +2,6 @@ import std/[sets, strformat, strutils, tables]
 from std/math import round
 import ./[action, av, ffmpeg, log, timeline]
 import ./lib/[cliputil, clock]
-import ./util/rational
 import ./vendor/csort/csort
 
 type f64 = float64
@@ -49,38 +48,63 @@ func median(data: seq[int64]): f64 =
 func round(a: f64): int64 =
   int64(math.round(a))
 
-func allCuts(tl: v3, inLen: int64): seq[int64] =
-  # Cuts are measured in source-domain ticks: clip.offset is stored divided
-  # by speed, and a clip covers dur*speed source ticks.
-  var clipSpans: seq[(int64, int64)] = @[]
-
+func clipCuts(tl: v3, sources: seq[string], inLens: seq[int64]): seq[int64] =
+  ## Without an edit's chunks, the cuts are what the first track's clips
+  ## leave of each source they play.
+  var clips: Table[string, seq[(int64, int64, f64)]]
   for clip in tl.a[0]:
-    let effectGroup = tl.effects[clip.effects]
+    if clip.src == nil:
+      continue
     var speed = 1.0
-    for effect in effectGroup:
+    for effect in tl.effects[clip.effects]:
       if effect.kind == actSpeed:
         speed *= effect.val
-    let oldOffset = clip.offset.f64 * speed
-    clipSpans.add((round(oldOffset), round(oldOffset + clip.dur.f64 * speed)))
+    clips.mgetOrPut(clip.src[], @[]).add (clip.offset, clip.dur, speed)
 
-  cutLengths(clipSpans, inLen)
+  for i, path in sources:
+    if path in clips:
+      result.add clipCuts(clips[path], inLens[i])
+
+func chunks(tl: v3): seq[(int64, int64, bool)] =
+  ## A linear edit's chunks, and whether each became a clip.
+  for chunk in tl.clips2:
+    let group = tl.effects[chunk.effect]
+    var kept = not group.isCut
+    if kept:
+      var speed = 1.0
+      for effect in group:
+        if effect.kind == actSpeed:
+          speed *= effect.val
+      # A chunk too short for its speed makes no clip.
+      kept =
+        try: clipBounds(chunk.start, chunk.`end`, speed)[1] != 0
+        except ValueError: false
+    result.add (chunk.start, chunk.`end`, kept)
 
 
-proc preview*(tl: var v3, lengths: MediaLengths) =
-  ## `lengths` are those the edit already found, which spares reading those
-  ## sources again.
+proc preview*(tl: var v3, media: seq[string], lengths: MediaLengths) =
+  ## `media` is the inputs an edit read, in order, or nothing for an imported
+  ## timeline. `lengths` are those the edit already found, which spares
+  ## reading those sources again.
   conwrite ""
 
+  # An edit's inputs are counted as given: one named twice is there twice,
+  # and one cut whole is in no clip.
+  var sources = media
+  if sources.len == 0:
+    for src in tl.uniqueSources:
+      sources.add src[]
+
+  var known = lengths
+  var inputLengths: seq[int64]
   var inputLength: int64 = 0
-  for src in tl.uniqueSources:
-    var mediaLength: AVRational
-    if src[] in lengths:
-      mediaLength = lengths[src[]]
-    else:
-      let container = (try: av.open(src[]) except IOError as e: error e.msg)
+  for path in sources:
+    if path notin known:
+      let container = (try: av.open(path) except IOError as e: error e.msg)
       defer: container.close()
-      mediaLength = container.mediaLength()
-    inputLength += round((mediaLength * tl.tb).f64).int64
+      known[path] = container.mediaLength()
+    inputLengths.add round((known[path] * tl.tb).f64)
+    inputLength += inputLengths[^1]
 
   let outputLength = tl.len
   let diff = outputLength - inputLength
@@ -115,7 +139,9 @@ proc preview*(tl: var v3, lengths: MediaLengths) =
     echo timeFrame("median", median(clipLens), tb)
     echo timeFrame("average", mean(clipLens), tb)
 
-  let cutLens = allCuts(tl, inputLength)
+  let cutLens =
+    if media.len > 0: chunkCuts(chunks(tl), inputLengths)
+    else: clipCuts(tl, sources, inputLengths)
   stdout.write("cuts:\n - amount:    " & $cutLens.len & "\n")
   if len(cutLens) > 0:
     echo timeFrame("smallest", min(cutLens), tb)
