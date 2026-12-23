@@ -146,8 +146,8 @@ let nvheaders = Package(
 )
 let amfheaders = Package(
   name: "amf-headers",
-  sourceUrl: "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/archive/refs/tags/v1.5.3.tar.gz",
-  sha256: "eb7d7d14c239117478f229cf174dc359fa2ba1e0817a7cb16277cc5251709f0f",
+  sourceUrl: "https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.5.3/AMF-headers-v1.5.3.tar.gz",
+  sha256: "0f521ad98041f8001147cded4a660127f18b1c27a801a5cd691bda1fa48381be",
   ffFlag: "--enable-amf",
 )
 let alsa = Package(
@@ -352,7 +352,7 @@ func dirName(package: Package): string =
   if package.name == "nv-codec-headers":
     return "nv-codec-headers-n13.0.19.1"
   if package.name == "amf-headers":
-    return "AMF-1.5.3"
+    return "amf-headers-v1.5.3"
   if package.name == "whisper":
     return "whisper.cpp-1.9.6"
   if package.name == "bwlame":
@@ -997,7 +997,7 @@ proc ffmpegSetup(buildPath: string): seq[Package] =
             exec &"make install PREFIX=\"{buildPath}\""
           elif package.name == "amf-headers":
             # Header-only: FFmpeg expects <AMF/core/Version.h>
-            exec &"rm -rf \"{buildPath}/include/AMF\" && mkdir -p \"{buildPath}/include\" && cp -r amf/public/include \"{buildPath}/include/AMF\""
+            exec &"rm -rf \"{buildPath}/include/AMF\" && mkdir -p \"{buildPath}/include\" && cp -r AMF \"{buildPath}/include/AMF\""
           else:
             let sourceDir = absolutePath(".")
             let autoBuildDir = buildPath / "pkg" / package.name
