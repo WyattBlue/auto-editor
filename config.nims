@@ -205,8 +205,10 @@ if not defined(dynamic):
     switch("passL", when defined(macosx): "-lc++" else: "-lstdc++")
 
   # Static linking is order-sensitive: re-add libm/libpthread at the end so
-  # codec libs (x264, vpx, FFmpeg) can resolve math/threading symbols.
-  when defined(linux) and hostCPU == "arm":
+  # codec libs (x264, vpx, FFmpeg) can resolve math/threading symbols. glibc's
+  # libm also brings in libmvec only for what is undefined by then, and GCC
+  # vectorizes flame's -ffast-math libm calls into libmvec ones.
+  when defined(linux) and not defined(emscripten):
     switch("passL", "-lm -lpthread")
 
 # begin Nimble config (version 2)

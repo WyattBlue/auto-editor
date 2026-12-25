@@ -171,11 +171,11 @@ let libvpl = Package(
   ],
   ffFlag: "--enable-libvpl",
 )
-let bwlame = Package(
-  name: "bwlame",
-  sourceUrl: "https://github.com/basswood-io/bwlame/archive/refs/tags/v4.1.0.tar.gz",
-  sha256: "f07647a8db7cf511cb6a82e69483bc3c1ad87355995a74193801029c368cb45c",
-  buildSystem: "make",
+let flame = Package(
+  name: "flame",
+  sourceUrl: "https://github.com/marcoarment/flame/archive/7f495df1fab3872e51bdd28ddcdc6dec3a5777c1.tar.gz",
+  sha256: "be0de4cff71666666e4df2d29e91703ab1d00deb17023bbd2901c9b232648edd",
+  buildArguments: "--disable-frontend --disable-decoder --disable-dependency-tracking --disable-hardening".split(" "),
   ffFlag: "--enable-libmp3lame",
 )
 let opus = Package(
@@ -327,7 +327,7 @@ proc selectPackages(kind: CrossKind = native): seq[Package] =
     result.add libvpl
   if enableWhisper:
     result.add whisper
-  result &= [bwlame, opus, dav1d, x264, zlib]
+  result &= [flame, opus, dav1d, x264, zlib]
   if enableLibass:
     result &= [freetype, fribidi, harfbuzz, libunibreak]
     result.add libass
@@ -355,8 +355,9 @@ func dirName(package: Package): string =
     return "amf-headers-v1.5.3"
   if package.name == "whisper":
     return "whisper.cpp-1.9.6"
-  if package.name == "bwlame":
-    return "bwlame-4.1.0"
+  if package.name == "flame":
+    # The LAME tree is a subdirectory of the repository.
+    return "flame-7f495df1fab3872e51bdd28ddcdc6dec3a5777c1/lame"
 
   var name = package.location
   for ext in [".tar.gz", ".tar.xz", ".tar.bz2", ".orig"]:
@@ -434,6 +435,11 @@ proc extract(package: Package) =
   # than their inputs. dropBuilds already removed any older version's objects.
   let tarArgs = (if package.location.endsWith("bz2"): "xjf" else: "xf")
   exec &"tar {tarArgs} {package.location} && mv {package.dirName} {package.name}"
+  if package.name == "flame":
+    rmDir(package.dirName.split("/")[0])
+    # Git stores the autotools scripts without their executable bit.
+    exec "chmod +x flame/configure flame/config.guess flame/config.sub " &
+      "flame/install-sh flame/missing flame/depcomp flame/compile"
   if fileExists(patchFile):
     let cmd = &"patch -d {package.name} -i {absolutePath(patchFile)} -p1 --force"
     echo "Applying patch: ", cmd
@@ -832,38 +838,18 @@ proc autoconfBuildWasm(package: Package, buildPath: string, kind: CrossKind = wa
         exec &"""CFLAGS="-matomics -msimd128 -mfma{memArg}" LDFLAGS="{ldFlags}" emconfigure {sourceDir}/configure --prefix="{buildPath}" --static --uname=Linux """
       makeInstall()
     else:
-      let extraArgs = if package.name == "opus": @["--disable-rtcd"] else: @[]
+      var extraArgs: seq[string] = @[]
+      if package.name == "opus":
+        extraArgs.add "--disable-rtcd"
+      if package.name == "flame":
+        # Without a host, configure enables the build machine's SIMD. Its
+        # config.sub predates emscripten triples.
+        extraArgs.add(if kind == wasm64: "--host=wasm64-unknown-none"
+                      else: "--host=wasm32-unknown-none")
       if not fileExists("Makefile"):
         let args = (package.buildArguments & extraArgs).join(" ")
         exec &"""emconfigure {sourceDir}/configure --prefix="{buildPath}" --enable-static --disable-shared {args} CFLAGS="-matomics -msimd128 -mfma{memArg}" LDFLAGS="{ldFlags}" """
       makeInstall()
-
-proc makeBuild(buildPath: string, kind: CrossKind) =
-  var envPrefix = ""
-  case kind
-  of winX64:
-    envPrefix = "CC=x86_64-w64-mingw32-clang AR=llvm-ar RANLIB=llvm-ranlib "
-  of winArm:
-    envPrefix = "CC=aarch64-w64-mingw32-clang AR=llvm-ar RANLIB=llvm-ranlib "
-  of armv7:
-    envPrefix = "CC=arm-linux-gnueabihf-gcc AR=arm-linux-gnueabihf-ar RANLIB=arm-linux-gnueabihf-ranlib "
-  of wasm32, wasm64:
-    envPrefix = "CC=emcc AR=emar RANLIB=emranlib "
-  of native:
-    discard
-
-  let picFlag = if kind == winX64 or kind == winArm: "" else: " PIC=1"
-  let wasmCflags =
-    case kind
-    of wasm32:
-      " CFLAGS=\"-matomics -msimd128 -mfma\""
-    of wasm64:
-      " CFLAGS=\"-matomics -msimd128 -mfma -m64\" LDFLAGS=\"-m64\""
-    else:
-      ""
-  exec &"{envPrefix}make clean"
-  exec &"{envPrefix}make lib{picFlag}{wasmCflags}"
-  exec &"{envPrefix}make install{picFlag}{wasmCflags} PREFIX=\"{buildPath}\""
 
 proc ffmpegSetup(buildPath: string): seq[Package] =
   let kind =
@@ -987,8 +973,6 @@ proc ffmpegSetup(buildPath: string): seq[Package] =
           mesonBuild(package, buildPath, kind)
         elif package.buildSystem == "x265":
           x265Build(buildPath, kind)
-        elif package.buildSystem == "make":
-          makeBuild(buildPath, kind)
         elif isWasm:
           autoconfBuildWasm(package, buildPath, kind)
         else:
@@ -1165,7 +1149,7 @@ proc setupDeps =
     exec "pip install " & toInstall.join(" ")
 
 task downloaddeps, "Download and Extract Cxx Dependencies":
-  var allPackages = @[ffmpeg, nvheaders, amfheaders, alsa, libvpl, whisper, bwlame, opus, dav1d, x264, zlib, vpx, svtav1, x265, freetype, fribidi, harfbuzz, libunibreak, libass]
+  var allPackages = @[ffmpeg, nvheaders, amfheaders, alsa, libvpl, whisper, flame, opus, dav1d, x264, zlib, vpx, svtav1, x265, freetype, fribidi, harfbuzz, libunibreak, libass]
   if enableWebp:
     allPackages.add webp
   mkDir "ffmpeg_sources"
