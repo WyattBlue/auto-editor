@@ -198,8 +198,8 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   var vEncCtx: ptr AVCodecContext = nil
   var vOutStream: ptr AVStream = nil
-  var videoFrameIter: iterator(): (ptr AVFrame, int64) =
-    iterator(): (ptr AVFrame, int64) =
+  var videoFrameIter: iterator(): (ptr AVFrame, float64) =
+    iterator(): (ptr AVFrame, float64) =
       return
   var videoPacketIter: iterator(): (ptr AVPacket, int64) =
     iterator(): (ptr AVPacket, int64) =
@@ -458,7 +458,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   var shouldGetAudio: seq[bool] = newSeq[bool](audioFrameIters.len)
   const MAX_AUDIO_AHEAD = 30 # In timebase, how far audio can be ahead of video.
 
-  var earliestVideoIndex = none(int64)
+  var earliestVideoIndex = none(float64)
   var latestAudioIndices: seq[float64] = @[]
   for i in 0..<audioFrameIters.len:
     latestAudioIndices.add(-Inf)
@@ -466,7 +466,9 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   var videoFrame: ptr AVFrame
   var videoPacket: ptr AVPacket
   var audioFrames: seq[ptr AVFrame] = newSeq[ptr AVFrame](audioFrameIters.len)
-  var index: int64
+  # How far along the timeline, in its frames, everything queued can be
+  # written. A video frame can start partway through one.
+  var index: float64
 
   while true:
     if not earliestVideoIndex.isSome:
@@ -479,18 +481,20 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         for item in frameQueue:
           if item.stream == audioStreams[i]:
             latestAudioIndices[i] = max(latestAudioIndices[i], item.index.float64)
-        shouldGetAudio[i] = (latestAudioIndices[i] <= float(earliestVideoIndex.get() +
-            MAX_AUDIO_AHEAD))
+        shouldGetAudio[i] = (latestAudioIndices[i] <= earliestVideoIndex.get() +
+            MAX_AUDIO_AHEAD)
 
     if partialLosslessVideo:
       videoFrame = nil
       if finished(videoPacketIter):
         videoPacket = nil
       else:
-        (videoPacket, index) = videoPacketIter()
+        var packetIndex: int64
+        (videoPacket, packetIndex) = videoPacketIter()
+        index = packetIndex.float64
         if videoPacket != nil:
           earliestVideoIndex = some(index)
-          frameQueue.push(Priority(index: float(index), packet: videoPacket,
+          frameQueue.push(Priority(index: index, packet: videoPacket,
             stream: vOutStream))
     else:
       videoPacket = nil
@@ -500,7 +504,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         (videoFrame, index) = videoFrameIter()
         if videoFrame != nil:
           earliestVideoIndex = some(index)
-          frameQueue.push(Priority(index: float(index), frame: videoFrame,
+          frameQueue.push(Priority(index: index, frame: videoFrame,
             stream: vOutStream))
 
     for i in 0..<audioFrameIters.len:
@@ -508,13 +512,13 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         audioFrames[i] = nil
         let e = asyncAudio[i]
         let videoDone = videoFrame == nil and videoPacket == nil
-        let videoAt = earliestVideoIndex.get(0)
-        let limit = videoAt + asyncAhead
+        let videoAt = earliestVideoIndex.get(0.0)
+        let limit = videoAt + asyncAhead.float64
         # Never wait on it while the video has work, unless the video is ahead:
         # the muxer holds all of the video that the audio hasn't reached. After,
         # one frame a pass, to collect packets in between.
-        while not audioDone[i] and (videoDone or audioSent[i] < videoAt or
-            (e.hasRoom and audioSent[i] <= limit)):
+        while not audioDone[i] and (videoDone or audioSent[i].float64 < videoAt or
+            (e.hasRoom and audioSent[i].float64 <= limit)):
           let (f, _) = (if finished(audioFrameIters[i]): (nil, 0'i64)
                         else: audioFrameIters[i]())
           if f == nil:
@@ -523,7 +527,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
           audioSent[i] = int64(round(f.time(audioEncoders[i].time_base) * tl.tb))
           e.send(f) # it frees the frame
           if videoDone:
-            index = max(index, audioSent[i])
+            index = max(index, audioSent[i].float64)
             break
         for pkt in e.ready():
           queueAudioPacket(i, pkt)
@@ -535,7 +539,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
           let audioIndex = int(round(
             audioFrames[i].time(audioEncoders[i].time_base) * tl.tb))
           # Update index to the maximum of video and audio indices to ensure progress
-          index = max(index, audioIndex)
+          index = max(index, audioIndex.float64)
 
     # Break if no more frames
     var hasFrames = videoFrame != nil or videoPacket != nil or
@@ -553,7 +557,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
           flushing = true
       if not flushing:
         break
-      index = int64.high
+      index = Inf
 
     # Add audio frames to queue
     for i in 0..<audioFrameIters.len:
@@ -563,7 +567,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
         frameQueue.push(Priority(index: float(audioIndex), frame: audioFrames[i],
             stream: audioStreams[i]))
 
-    while frameQueue.len > 0 and frameQueue[0].index <= float64(index):
+    while frameQueue.len > 0 and frameQueue[0].index <= index:
       let item = frameQueue.pop()
       let frame = item.frame
       let outputStream = item.stream

@@ -2,7 +2,7 @@ import std/[atomics, sets, strformat, strutils, tables]
 from std/math import round, hypot, ceil, floor, exp, sin, cos, ln, sqrt, PI
 from std/algorithm import sort, upperBound
 import ../[action, av, ffmpeg, graph, log, timeline]
-import ../lib/dnorm16
+import ../lib/[dnorm16, outclock]
 import ../util/[color, rational, speedmap]
 import ./[burnsubs, transition]
 
@@ -15,8 +15,9 @@ type VideoFrame = object
   index: int
   src: ptr string
   effects: Actions
-  local: int     # frame offset within the clip, for animated effects
+  local: float64 # timeline frames into the clip, for animated effects
   srcSecs: float
+  nextAt: float64 = Inf # where on the timeline its source's next frame starts
   dur: int       # clip length in frames
   layer: int
   win: int = -1  # the layer's transition window it is in, if any
@@ -24,6 +25,7 @@ type VideoFrame = object
   y: float32
   scale: float32 # overlay size multiplier; 1.0 for the base layer
   gen: bool      # source-less overlay (`add:confetti`): draw on a clear canvas
+  animates: bool # its picture changes between its source's frames
   fit: bool      # no explicit `pos`: fit-and-center to the canvas like the base
   incoming: bool # in its window, the clip coming in rather than going out
 
@@ -60,6 +62,28 @@ func fxId(kind: ActionKind, frame: ptr AVFrame, overlay = false,
   (valid: true, kind: kind, overlay: overlay,
    w: frame.width, h: frame.height, fmt: frame.format,
    f0: f0, f1: f1, f2: f2, i0: i0, i1: i1, i2: i2, i3: i3, col: col)
+
+func animates(effects: Actions): bool =
+  ## Whether the effects change a clip's picture from one moment to the
+  ## next, so it has to be drawn again between its source's frames.
+  for e in effects:
+    case e.kind
+    of actSpin, actConfetti, actBurn, actText, actLoop:
+      return true
+    of actSpeed:
+      if e.sKf.len > 0: return true
+    of actZoom, actOpacity, actBlur, actBrightness:
+      if e.kf.len > 1: return true
+    of actPos:
+      if e.pxKf.len > 1 or e.pyKf.len > 1 or e.pscaleKf.len > 1: return true
+    of actPixelate:
+      if e.pixWKf.len > 1 or e.pixHKf.len > 1: return true
+    of actVolume, actDeesser, actDuck, actPitch, actTone, actConvolve,
+        actHighpass, actLowpass, actDehum, actInvert, actHflip, actVflip,
+        actLuv, actLens, actRotate, actDrawbox, actColorKey, actChromaKey,
+        actErosion, actChoke, actAberration, actMask, actConfine, actScale,
+        actTurn, actMaskPoly, actConfinePoly:
+      discard
 
 func scaleTurnOf(effects: Actions): tuple[w, h, deg: float32] =
   ## A chain's `scale`s multiplied, across and down, and `turn`s added.
@@ -238,12 +262,71 @@ type
     observedKeyframes: seq[int] # keyframes any decoder saw (for backward seeks)
     decoders: seq[DecState]     # the first reads the media cache's container
     still: ptr AVFrame          # memoized decoded still; nil until first decode
+    times: seq[int64]           # each frame's time, when frames aren't counted by frameRate
+    stop: int64                 # where the last of `times` ends
     frameRate: AVRational       # source frames/second, also for seek timestamps
     kfInterval: int             # average interval between indexed keyframes
     hasKfIndex: bool            # whether the demuxer provided a keyframe index
     isStill: bool               # single-frame image source (logo/watermark)
 
 const maxDecoders = 4 # per source; past this a busy decoder seeks instead
+
+# A source's frames are numbered by its frame rate, as if evenly spaced, or
+# for a variable frame rate by `times`: every frame's own time, in the
+# stream's time base from the source's start.
+
+func timestampOf(ss: SrcState, frame: int, streamTb: AVRational): int64 =
+  ## The time source frame `frame` starts, from the source's start.
+  if ss.times.len == 0:
+    videoFrameToTimestamp(frame, ss.frameRate, streamTb)
+  elif frame < 0:
+    # Before the first frame, by as much as frames are apart on average.
+    ss.times[0] + frame * max((ss.stop - ss.times[0]) div ss.times.len, 1)
+  elif frame < ss.times.len: ss.times[frame]
+  else: ss.stop
+
+func frameOf(ss: SrcState, frame: ptr AVFrame, stream: ptr AVStream,
+    startPts: int64): int =
+  ## Which of the source's frames the decoded `frame` is.
+  if ss.times.len == 0:
+    int(round((frame.time(stream.time_base) -
+      float(startPts * stream.time_base)) * ss.frameRate.float))
+  else:
+    nearestFrame(ss.times, bestPts(frame) - startPts)
+
+proc scanFrameTimes(path: string): tuple[times: seq[int64], keyframes: seq[int],
+    stop: int64] =
+  ## Every frame of `path`'s video by its own time, with which of them are
+  ## keyframes, read from the packets without decoding any.
+  let cn = (try: av.open(path) except IOError as e: error e.msg)
+  defer: cn.close()
+  if cn.video.len == 0: return
+  let stream = cn.video[0]
+  cn.setActiveStream(stream.index)
+  let start = cn.startPts(stream)
+  var found: seq[tuple[at, dur: int64, key: bool]]
+  while av_read_frame(cn.formatContext, cn.packet) >= 0:
+    let packet = cn.packet
+    # A packet outside the file's edit list is decoded and never shown.
+    if packet.stream_index == stream.index and
+        (packet.flags and AV_PKT_FLAG_DISCARD) == 0:
+      let at = (if packet.pts != AV_NOPTS_VALUE: packet.pts else: packet.dts)
+      if at != AV_NOPTS_VALUE:
+        found.add (at - start, packet.duration,
+          (packet.flags and AV_PKT_FLAG_KEY) != 0)
+    av_packet_unref(packet)
+  found.sort(proc(a, b: tuple[at, dur: int64, key: bool]): int = cmp(a.at, b.at))
+  for f in found:
+    # Frames are told apart by their times, so each has one of its own.
+    if result.times.len > 0 and result.times[^1] == f.at: continue
+    if f.key: result.keyframes.add result.times.len
+    result.times.add f.at
+    result.stop = max(result.stop, f.at + f.dur)
+  if result.times.len > 0 and result.stop <= result.times[^1]:
+    # No packet says how long it lasts: the last frame gets the usual gap.
+    let n = result.times.len
+    result.stop = result.times[^1] +
+      (if n > 1: max((result.times[^1] - result.times[0]) div (n - 1), 1) else: 1)
 
 proc resetDeint(st: DecState) =
   ## Drop the deinterlacer's frames, as a seek drops the decoder's.
@@ -381,6 +464,13 @@ proc buildKeyframeIndex(stream: ptr AVStream, fps: float,
     for i in 1 ..< result.frames.len:
       total += result.frames[i] - result.frames[i - 1]
     result.avgInterval = total div (result.frames.len - 1)
+
+func keyframeIndexOf(frames: seq[int], defaultInterval: int): KeyframeIndex =
+  ## An index of keyframes already known by frame number, ascending.
+  result = KeyframeIndex(frames: frames, hasIndex: frames.len > 0,
+    avgInterval: defaultInterval)
+  if frames.len >= 2:
+    result.avgInterval = (frames[^1] - frames[0]) div (frames.len - 1)
 
 func toInt(r: AVRational): int =
   (r.num div r.den).int
@@ -810,7 +900,7 @@ proc fillChip(frame: ptr AVFrame, poly: Chip, color: RGBColor) =
         uRow[cx] = uint8(float32(uRow[cx]) * (1.0'f32 - c) + float32(uv) * c + 0.5'f32)
         vRow[cx] = uint8(float32(vRow[cx]) * (1.0'f32 - c) + float32(vv) * c + 0.5'f32)
 
-proc drawConfetti(frame: ptr AVFrame, act: Action, local: int, fps: float) =
+proc drawConfetti(frame: ptr AVFrame, act: Action, local, fps: float) =
   ## One frame of the confetti animation.
   ##
   ## Linear-drag ballistics: v(t) = vt + (v0 - vt)e^-kt for terminal velocity
@@ -1009,8 +1099,10 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     args: mainArgs,
     video: VideoSettings, myCache: MediaCache, startIndex = 0'i64,
     stop: ptr Atomic[bool] = nil, keep: VideoSources = nil):
-    (ptr AVCodecContext, ptr AVStream, iterator(): (ptr AVFrame, int64)) =
-  ## Frames from `startIndex` on. A set `stop` ends the iterator at its next
+    (ptr AVCodecContext, ptr AVStream, iterator(): (ptr AVFrame, float64)) =
+  ## Frames from timeline frame `startIndex` on, each with where on the
+  ## timeline it starts: a whole timeline frame, unless the video has a frame
+  ## rate of its own. A set `stop` ends the iterator at its next
   ## call, freeing what it holds (a preview abandons a render this way).
   ## With `keep`, sources' decoders come from it and stay in it at the end,
   ## for the next render to pick up where this one left off.
@@ -1033,7 +1125,19 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   var decodedCache = initTable[(ptr string, int), ptr AVFrame]()
 
   var pix_fmt = AV_PIX_FMT_YUV420P
-  let targetFps = tl.tb
+  # The timeline says what shows when; the video samples it at a rate of its
+  # own. With a variable rate, a frame starts wherever the picture changes,
+  # timed in `vfrTb`: a whole number of them to a timeline frame, so frames
+  # a timeline frame apart are evenly spaced, and as fine as leaves the
+  # denominator in 16 bits, the most MPEG-4 Part 2 allows.
+  let vfr = video.vfr
+  let targetFps = (if video.frameRate.isValid and not vfr: video.frameRate else: tl.tb)
+  let clock = initOutClock(tl.tb.num, tl.tb.den, targetFps.num, targetFps.den)
+  let vfrParts = max(60000 div tl.tb.num, 1)
+  let vfrTb = AVRational(num: 1, den: tl.tb.num * vfrParts)
+  let outTb = (if vfr: vfrTb else: av_inv_q(targetFps))
+  if vfr and (output.formatCtx.oformat.flags and AVFMT_VARIABLE_FPS) == 0:
+    error &"{output.formatCtx.oformat.name} can't hold a variable frame rate"
 
   for layer in tl.v:
     for clip in layer:
@@ -1103,6 +1207,12 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     encoderCtx.codec_tag = codecTag
 
   encoderCtx.framerate = targetFps
+  if vfr:
+    encoderCtx.time_base = outTb
+    outputStream.time_base = outTb
+    # A frame lasts until the next, which only the last frame's packet has
+    # to say for itself.
+    encoderCtx.flags |= AV_CODEC_FLAG_FRAME_DURATION
   encoderCtx.thread_type = FF_THREAD_FRAME or FF_THREAD_SLICE
   # FFmpeg's default is one thread, which only encoders with their own
   # default (libx264) override. The web build's workers come from a fixed
@@ -1166,15 +1276,25 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       # avg_frame_rate can be 0/0 for streams with no declared frame rate; use
       # the timeline rate for both frame indexing and seek timestamp conversion.
       st.frameRate =
-        if stream.avg_frame_rate.isValid: stream.avg_frame_rate else: targetFps
+        if stream.avg_frame_rate.isValid: stream.avg_frame_rate else: tl.tb
       let fps = st.frameRate.float
+
+      var scanned: KeyframeIndex
+      if vfr and not st.isStill:
+        let scan = scanFrameTimes(src[])
+        st.times = scan.times
+        st.stop = scan.stop
+        scanned = keyframeIndexOf(scan.keyframes, defaultInterval)
+        debug &"Source {src[]}: {st.times.len} frames timed"
 
       if args.noSeek:
         st.kfFrames = @[]
         st.hasKfIndex = false
         st.kfInterval = high(int)
       else:
-        let kf = buildKeyframeIndex(stream, fps, defaultInterval)
+        let kf =
+          if st.times.len > 0: scanned
+          else: buildKeyframeIndex(stream, fps, defaultInterval)
         st.kfFrames = kf.frames
         st.kfInterval = kf.avgInterval
         st.hasKfIndex = kf.hasIndex
@@ -1241,7 +1361,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   elif args.fragmented and not args.noFragmented:
     # frag_keyframe only cuts a fragment at a keyframe, so the default keyint
     # would hold back the first fragment for seconds of media.
-    encoderCtx.gop_size = max(1, int(round(tl.tb.float))).cint
+    encoderCtx.gop_size = max(1, int(round(targetFps.float))).cint
 
   # Tags inherited from an RGB source (matrix RGB, full range) describe the
   # source, not a YUV encode of it; frames are converted with swscale's
@@ -1269,7 +1389,11 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       if dst != nil:
         copyMem(dst.data, sd.data, sd.size)
 
-  let graphTb = av_inv_q(targetFps)
+  # Effects count time in timeline frames, or for a video that samples
+  # between them, in `subFrames` parts of one.
+  let subFrames: cint =
+    if clock.isUnit or vfr or tl.tb.num > 2_000_000: 1 else: 1000
+  let graphTb = AVRational(num: tl.tb.den, den: tl.tb.num * subFrames)
   let solidTag: YuvTag = (
     (if encoderCtx.colorspace.int == 0: 2.cint else: encoderCtx.colorspace),
     encoderCtx.color_range)
@@ -1317,7 +1441,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     (if c == nil: c = newSwsCtx(); c)
 
   var framesSaved = 0
-  var frameNo = -1'i64 # the timeline frame being built
+  var frameNo = -1'i64 # the video frame being built, counted from the first
 
   var nullFrame = makeSolid(targetWidth, targetHeight, tl.bg, solidTag)
   if nullFrame == nil:
@@ -1506,8 +1630,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     result.pts = 0
     av_frame_free(addr m)
 
-  proc applyEffects(frame0: ptr AVFrame, effects: Actions, local, clipDur: int,
-      isOverlay = false, src: ptr string = nil, srcSecs = 0.0): ptr AVFrame =
+  proc applyEffects(frame0: ptr AVFrame, effects: Actions, local: float64,
+      clipDur: int, isOverlay = false, src: ptr string = nil,
+      srcSecs = 0.0): ptr AVFrame =
     ## Apply one clip's effect chain to a frame, returning the (possibly new)
     ## frame. Shared by the single-layer path and per-clip compositing. `isOverlay`
     ## is true for higher composited layers, which want transparent (not bg) fill
@@ -1594,7 +1719,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         let startDeg = rotDeg(effect.sStart)
         let w = frame.width
         let h = frame.height
-        frame.pts = local.int64
+        frame.pts = int64(round(local * subFrames.float64))
         runFx(fxId(actSpin, frame, overlay = isOverlay, f0 = startDeg, f1 = rate)):
           # Spin within a constant square sized to the diagonal, so no angle clips
           # the picture. Overlays fill the exposed corners transparently (only the
@@ -1897,7 +2022,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           if src == nil: error "burn: a layer without media has no subtitles of its own"
           burner.burn(frame, effect, srcSecs, src[])
         else:
-          burner.burn(frame, effect, local.float / fps)
+          burner.burn(frame, effect, local / fps)
       of actConfine, actConfinePoly:
         # Set/clear the region the following adjustment effects are masked to.
         confineActive = not effect.mReset
@@ -2006,7 +2131,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           &"(frameIndex: {frameIndex}, target: {target}, seekTarget: {seekTarget}, {indexInfo})"
       debug &"Seek backward: from {frameIndex} to keyframe {seekTarget} (need frame {target})"
       st.cn.seek(
-        videoFrameToTimestamp(seekTarget, ss.frameRate, myStream.time_base) +
+        ss.timestampOf(seekTarget, myStream.time_base) +
         st.cn.startPts(myStream), stream = myStream)
       avcodec_flush_buffers(st.decoder)
       st.resetDeint()
@@ -2033,8 +2158,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       let lead = if exactAll: 0 else: max(2, int(ceil(0.3 * ss.frameRate.float)))
       st.exactFrom =
         if exactAll or target <= lead: AV_NOPTS_VALUE
-        else: videoFrameToTimestamp(target - lead, ss.frameRate,
-          myStream.time_base) + st.cn.startPts(myStream)
+        else: ss.timestampOf(target - lead, myStream.time_base) +
+          st.cn.startPts(myStream)
     aimSkip()
     while frameIndex < target:
       if target - frameIndex > ss.kfInterval and frameIndex > seekThreshold:
@@ -2044,9 +2169,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           hasSeekFrame = true
           debug &"Seek: {frameIndex} -> {target}"
           st.cn.seek(
-            videoFrameToTimestamp(
+            ss.timestampOf(
               if st.interlaced: max(0, target - 1) else: target,
-              ss.frameRate, myStream.time_base) +
+              myStream.time_base) +
             st.cn.startPts(myStream), stream = myStream)
           avcodec_flush_buffers(st.decoder)
           st.resetDeint()
@@ -2057,9 +2182,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       let foundFrame = st.nextFrame(myStream, frame)
       let index =
         if not foundFrame: -1
-        else: int(round((frame.time(myStream.time_base) -
-          float(st.cn.startPts(myStream) * myStream.time_base)) *
-          ss.frameRate.float))
+        else: ss.frameOf(frame, myStream, st.cn.startPts(myStream))
       if seekWant >= 0 and (not foundFrame or index > seekWant) and
           seekWant >= seekMargin:
         # MPEG-TS seeks by estimate and can land past the wanted frame, or
@@ -2068,7 +2191,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         # start time can skip the first keyframe; one before it can't.
         seekMargin = (if seekMargin == 0: max(ss.kfInterval, 1) else: seekMargin * 2)
         let at = seekWant - seekMargin
-        st.cn.seek(videoFrameToTimestamp(at, ss.frameRate, myStream.time_base) +
+        st.cn.seek(ss.timestampOf(at, myStream.time_base) +
           st.cn.startPts(myStream), stream = myStream)
         avcodec_flush_buffers(st.decoder)
         st.resetDeint()
@@ -2105,7 +2228,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         let idx = upperBound(ss.observedKeyframes, want) - 1
         let seekTarget = if idx >= 0: ss.observedKeyframes[idx] else: 0
         st.cn.seek(
-          videoFrameToTimestamp(seekTarget, ss.frameRate, myStream.time_base) +
+          ss.timestampOf(seekTarget, myStream.time_base) +
           st.cn.startPts(myStream), stream = myStream)
         avcodec_flush_buffers(st.decoder)
         st.resetDeint()
@@ -2336,7 +2459,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       return f
     f.reformat(AVPixelFormat(f.format), targetWidth, targetHeight, scaleCtx)
 
-  proc finalizeFrame(f: ptr AVFrame; index: int64): ptr AVFrame =
+  proc finalizeFrame(f: ptr AVFrame; index, pts, dur: int64): ptr AVFrame =
+    ## `f` as the encoder takes it, shown at `pts` for `dur` of the video's
+    ## time base. `index` is its timeline frame.
     var frame = f
     if frame != nil and (frame.width <= 0 or frame.height <= 0):
       debug &"Warning: Invalid frame at {index}tb, using fallback"
@@ -2356,9 +2481,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     if reformatted != nil and reformatted != frame:
       av_frame_free(addr frame)
       frame = reformatted
-    frame.pts = index
-    frame.time_base = av_inv_q(tl.tb)
-    frame.duration = 1
+    frame.pts = pts
+    frame.time_base = outTb
+    frame.duration = dur
     result = frame
 
   proc baseFrame(o: VideoFrame): ptr AVFrame =
@@ -2434,10 +2559,26 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   var nextWindow = newSeq[int](tl.v.len)
   var speedMaps: Table[uint32, SpeedMap]
 
-  return (encoderCtx, outputStream, iterator(): (ptr AVFrame, int64) =
-    for index in startIndex ..< tl.len:
+  # A timeline frame, in `vfrTb`.
+  let vfrPerFrame = float64(vfrParts) * float64(tl.tb.den)
+
+  return (encoderCtx, outputStream, iterator(): (ptr AVFrame, float64) =
+    # The frame being built starts `pos` timeline frames in, during timeline
+    # frame `index`. At a constant rate it is the video's frame `n`.
+    var n = (if vfr: 0'i64 else: clock.firstAt(startIndex))
+    var pos = startIndex.float64
+    var lastPts = -1'i64
+    while true:
+      var index: int64
+      if vfr:
+        index = int64(floor(pos))
+      else:
+        let at = clock.posOf(n)
+        index = at.tick
+        pos = at.tick.float64 + at.frac
+      if index >= tl.len: break
       if stop != nil and stop[].load(): break
-      frameNo = index
+      inc frameNo
       objList = @[]
       # The (src, index) decode cache is only valid within one timeline frame.
       for _, f in decodedCache:
@@ -2486,12 +2627,14 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           # The position in speed-scaled frames; a ramp moves through the
           # clip's span unevenly.
           let hold = speedMaps[obj.effects].mean == 0
+          let ramped = speedMaps[obj.effects].ramp
+          let local = pos - obj.start.float64
           let timelinePos =
             if hold: obj.offset.float
-            elif speedMaps[obj.effects].ramp:
+            elif ramped:
               obj.offset.float + obj.dur.float * speedMaps[obj.effects].mediaAt(
-                float(index - obj.start) / obj.dur.float)
-            else: float(obj.offset + index - obj.start)
+                local / obj.dur.float)
+            else: obj.offset.float + local
           var speed = 1.0
           # Overlay placement comes from a `pos` action in the clip's effects
           # (keeps Clip itself position-free); defaults to the canvas origin.
@@ -2507,35 +2650,72 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
               # the other animatable effects; static pos has 1-keyframe seqs.
               # Kept as floats so overlayFrame can place at a sub-pixel offset.
               let span = frameSpan(int(obj.dur), tl.tb.float)
-              let local = int(index - obj.start)
               ox = effect.ramp(effect.pxKf, effect.pxKt, span).at(local)
               oy = effect.ramp(effect.pyKf, effect.pyKt, span).at(local)
               oscale = effect.ramp(effect.pscaleKf, effect.pscaleKt, span).at(local)
 
-          # A synthesized background base (nil src) has no source frame.
-          let sourceFramePos =
-            if obj.src == nil: 0
-            else:
-              let rate = myCache.cns[obj.src].video[0].avg_frame_rate
-              # 0/0 (no declared frame rate) would make the index NaN; map 1:1.
-              if rate.isValid:
-                int(round(timelinePos * rate.float / tl.tb.float))
-              else:
-                int(round(timelinePos))
           # A hold's offset is its frame, with no speed to scale it.
           if hold: speed = 1.0
-          var i = int(round(float(sourceFramePos) * speed))
-          if speedMaps[obj.effects].ramp and obj.src != nil:
-            # Rounding near a slow end can step past the clip's media.
-            let rate = myCache.cns[obj.src].video[0].avg_frame_rate
-            let fps = (if rate.isValid: rate.float / tl.tb.float else: 1.0)
-            let last = int(ceil(float(obj.offset + obj.dur) * speed * fps - 1e-3)) - 1
-            i = min(i, max(last, 0))
+          let gen = obj.src == nil and (layerIdx > 0 or hasPos)
+          let ss = (if obj.src == nil: nil else: srcs[obj.src])
+          var i: int
+          var nextAt = Inf
+          var moves = false
+          if ss != nil and ss.times.len > 0:
+            # A frame that starts within a millionth of a timeline frame has
+            # started: a position worked out from times lands a hair off.
+            let streamTb = myCache.cns[obj.src].video[0].time_base
+            let perFrame = speed / (tl.tb.float * streamTb.float)
+            let time = (timelinePos + 1e-6) * perFrame
+            let looping = firstIsLoop(effectGroup)
+            if looping:
+              i = loopedFrameAt(ss.times, ss.stop, time)
+            elif hold or ramped:
+              i = frameAt(ss.times, ss.stop, time)
+            else:
+              # As at a constant rate, the source's last frame shows through
+              # the timeline frame it ends in, not for a sliver of one.
+              let inFrame = local - floor(local + 1e-6)
+              i =
+                if (timelinePos - inFrame + 1e-6) * perFrame >= ss.stop.float64:
+                  ss.times.len
+                else: min(frameAt(ss.times, ss.stop, time), ss.times.len - 1)
+              if i < ss.times.len:
+                var after = obj.start.float64 - obj.offset.float64 +
+                  ss.timestampOf(i + 1, streamTb).float64 / perFrame
+                if i + 1 == ss.times.len: after = ceil(after - 1e-6)
+                # Sped up, a source's frames come faster than they were
+                # shot: those within a timeline frame of this one are skipped.
+                if speed > 1.0: after = max(after, pos + 1.0)
+                nextAt = snapped(after)
+          else:
+            # A synthesized background base (nil src) has no source frame.
+            let sourceFramePos =
+              if obj.src == nil: 0
+              else:
+                let rate = myCache.cns[obj.src].video[0].avg_frame_rate
+                # 0/0 (no declared frame rate) would make the index NaN; map 1:1.
+                if rate.isValid:
+                  int(round(timelinePos * rate.float / tl.tb.float))
+                else:
+                  int(round(timelinePos))
+            i = int(round(float(sourceFramePos) * speed))
+            if ramped and obj.src != nil:
+              # Rounding near a slow end can step past the clip's media.
+              let rate = myCache.cns[obj.src].video[0].avg_frame_rate
+              let fps = (if rate.isValid: rate.float / tl.tb.float else: 1.0)
+              let last = int(ceil(float(obj.offset + obj.dur) * speed * fps - 1e-3)) - 1
+              i = min(i, max(last, 0))
+          if vfr:
+            # A source without times for its frames is drawn again each
+            # timeline frame, as anything that moves by itself is.
+            moves = ramped or gen or animates(effectGroup) or
+              (ss != nil and ss.times.len == 0 and not ss.isStill and not hold)
           # nil src: the `-bg` canvas on the base track, a generator above it
           # or where a `pos` places it.
           objList.add VideoFrame(index: i, src: obj.src, effects: effectGroup,
-            gen: obj.src == nil and (layerIdx > 0 or hasPos),
-            local: int(index - obj.start), dur: int(obj.dur),
+            gen: gen, animates: moves, nextAt: nextAt,
+            local: local, dur: int(obj.dur),
             srcSecs: timelinePos * speed / tl.tb.float,
             x: ox, y: oy, scale: oscale, fit: not hasPos, layer: layerIdx)
         if win >= 0:
@@ -2559,6 +2739,36 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       var inWindow = false
       for o in objList:
         if o.win >= 0: inWindow = true
+
+      # When the frame shows, and for how long, in the video's time base.
+      var pts = n
+      var dur = 1'i64
+      var next = float64(index + 1)
+      if vfr:
+        var moving = inWindow
+        for o in objList:
+          if o.animates: moving = true
+        if not moving:
+          # Nothing changes until a source's next frame, or a clip or
+          # transition starts or ends.
+          next = tl.len.float64
+          for o in objList:
+            if o.nextAt > pos + 1e-6: next = min(next, o.nextAt)
+          for li in 0 ..< tl.v.len:
+            if nextStart[li] < tl.v[li].len:
+              next = min(next, tl.v[li][byStart[li][nextStart[li]]].start.float64)
+            for ci in started[li]:
+              next = min(next, float64(tl.v[li][ci].start + tl.v[li][ci].dur))
+            if li < tl.windows.len and nextWindow[li] < tl.windows[li].len:
+              next = min(next, tl.windows[li][nextWindow[li]].start.float64)
+          if next <= pos: next = float64(index + 1)
+        next = min(next, tl.len.float64)
+        # Two changes closer than the time base can tell apart still each
+        # get a frame.
+        pts = max(int64(round(pos * vfrPerFrame)), lastPts + 1)
+        dur = max(int64(round(next * vfrPerFrame)) - pts, 1)
+        lastPts = pts
+
       if objList.len > 1 or inWindow or (objList.len == 1 and placed(objList[0])):
         av_frame_free(addr frame)
         var acc: ptr AVFrame = nil
@@ -2601,9 +2811,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
             if fromF == nil: fromF = av_frame_clone(below)
             if toF == nil: toF = av_frame_clone(below)
             let w = tl.windows[o.layer][o.win]
-            let local = index - w.start
+            let local = pos - w.start.float64
             # As Premiere: the first frame is all the outgoing picture.
-            let p = float32(local.float / w.dur.float)
+            let p = float32(local / w.dur.float)
             let seed = uint32(w.start and 0xffffffff) xor (uint32(o.layer) * 2654435761'u32)
             let dip: tuple[r, g, b: float32] = (bgRgb.red.float32, bgRgb.green.float32,
               bgRgb.blue.float32)
@@ -2623,7 +2833,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           av_frame_free(addr acc)
           acc = scaledAcc
 
-        frame = finalizeFrame(acc, index)
+        frame = finalizeFrame(acc, index, pts, dur)
         av_frame_free(addr lastProcessedFrame)
         lastProcessedFrame = av_frame_clone(frame)
         lastDecoded[1] = -1 # compositing bypasses the single-layer reuse cache
@@ -2696,9 +2906,11 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           av_frame_free(addr frame)
           frame = scaledFrame
 
-        frame = finalizeFrame(frame, index)
+        frame = finalizeFrame(frame, index, pts, dur)
 
-      yield (frame, index)
+      yield (frame, pos)
+      if vfr: pos = next
+      else: inc n
 
     for e in fxGraphs:
       e.graph.cleanup()

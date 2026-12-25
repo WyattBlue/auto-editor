@@ -101,7 +101,7 @@ DaVinci Resolve), FCPXML (`.fcpxml` files and the `.fcpxmld` bundles Final Cut P
 exports), and CMX 3600 EDLs (`.edl`). The input format is detected by extension.
 
 An EDL names no frame rate: auto-editor reads it from the first video file the
-EDL names, and failing that guesses from the timecodes; pass `--frame-rate` to
+EDL names, and failing that guesses from the timecodes; pass `--time-base` to
 set it. Media is found by the `* SOURCE FILE:` comment, else the clip name
 relative to the EDL. An EDL holds one video track and four audio channels, with
 cuts, dissolves, wipes and `M2` speed changes; `edl` export leaves out the rest.

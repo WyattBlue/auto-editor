@@ -526,14 +526,14 @@ proc applyArgs*(tl: var v3, args: mainArgs, audio: AudioSettings) =
     tl.res = args.resolution
   if audio.layout != "":
     tl.layout = initLayout(audio.layout)
-  if args.frameRate != AVRational(num: 0, den: 0):
-    # An imported timeline counts in its own rate's frames; one built from
-    # media is already at this rate.
-    try: tl.rescale(args.frameRate)
+  if args.timebase != AVRational(num: 0, den: 0):
+    # An imported timeline counts in its own time base's frames; one built
+    # from media is already in this one.
+    try: tl.rescale(args.timebase)
     except ActionParseError as e: error e.msg
   if tl.tb.float64 > maxFrameRate:
-    error &"Timeline frame rate {tl.tb.num}/{tl.tb.den} is above " &
-      &"{maxFrameRate}; set --frame-rate to convert it"
+    error &"Timeline time base {tl.tb.num}/{tl.tb.den} is above " &
+      &"{maxFrameRate}; set --time-base to convert it"
   if args.background.isSome:
     tl.bg = args.background.get()
 

@@ -87,7 +87,8 @@ type PreviewRender* = ref object
   cache: MediaCache
   output: OutputContainer
   encoder: ptr AVCodecContext
-  video, audio: iterator(): (ptr AVFrame, int64)
+  video: iterator(): (ptr AVFrame, float64)
+  audio: iterator(): (ptr AVFrame, int64)
   stop: Atomic[bool]
   audioAt: int # samples into the timeline that the next audio starts at
   tb*: AVRational ## the timeline's frame rate
@@ -156,13 +157,13 @@ proc nextVideo*(r: PreviewRender): tuple[frame: ptr AVFrame, seconds: float64] =
   ## The next frame and when it shows, or nil at the end. The frame stays the
   ## render's: it's valid until the next call.
   if not r.hasVideo or finished(r.video): return (nil, 0.0)
-  let (frame, index) =
+  let (frame, pos) =
     try: r.video()
     except CatchableError:
       r.failed = true
       raise
   if frame == nil or finished(r.video): return (nil, 0.0)
-  (frame, (index * r.tb.den).float64 / r.tb.num.float64)
+  (frame, pos * r.tb.den.float64 / r.tb.num.float64)
 
 proc nextAudio*(r: PreviewRender): tuple[frame: ptr AVFrame, seconds: float64] =
   ## The next chunk of audio and when it starts, or nil at the end. The

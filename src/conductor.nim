@@ -537,7 +537,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
       tlV3.applyArgs(args, audio)
       usePath = input
     elif inputExt == ".edl":
-      tlV3 = edlRead(input, interner, args.frameRate)
+      tlV3 = edlRead(input, interner, args.timebase)
       tlV3.applyArgs(args, audio)
       usePath = input
     elif inputExt in [".fcpxml", ".fcpxmld"]:
@@ -549,8 +549,8 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
       usePath = input
       media = args.inputs
       var tb = AVRational(num: 30, den: 1)
-      if args.frameRate != AVRational(num: 0, den: 0):
-        tb = args.frameRate
+      if args.timebase != AVRational(num: 0, den: 0):
+        tb = args.timebase
 
       let bg = args.background.get(RGBColor(red: 0, green: 0, blue: 0))
       var tlInitialized = false
@@ -564,7 +564,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
         defer:
           if probes == nil: container.close()
 
-        if i == 0 and args.frameRate == AVRational(num: 0, den: 0):
+        if i == 0 and args.timebase == AVRational(num: 0, den: 0):
           if container.video.len > 0:
             let avgFr = container.video[0].avg_frame_rate
             if avgFr.isValid:
@@ -802,6 +802,10 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     requireLicense(args, "export a timeline with multiple sources",
       "cli-multi-src")
 
+  if exportKind notin {exDefault, exClipSequence} and
+      (inputVideo.vfr or inputVideo.frameRate.isValid):
+    warning "--frame-rate only sets a rendered video's rate; " &
+      "--time-base sets a timeline's"
   warnDrops(tlV3, exportKind)
   if exportKind.isEditorExport:
     tlV3.silenceHolds()

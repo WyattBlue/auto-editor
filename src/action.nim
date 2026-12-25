@@ -600,6 +600,11 @@ func clipT*(local, animLen: int): float32 =
   let l = min(local, max(animLen - 1, 0))
   float32(l) / float32(max(animLen - 1, 1))
 
+func clipT*(local: float64, animLen: int): float32 =
+  ## `clipT` part of the way between two steps.
+  let l = min(local, float64(max(animLen - 1, 0)))
+  float32(l) / float32(max(animLen - 1, 1))
+
 func applyEase*(e: Easing, t: float32): float32 =
   let x = clamp(t, 0.0'f32, 1.0'f32)
   case e
@@ -805,17 +810,18 @@ func ramp*(a: Action, kf: seq[float32], kt: seq[KfTime], span: AnimSpan): Ramp =
     of duSec: max(1, int(round(a.easeDur.float64 * span.perSec)))
     of duFrames: max(1, int(round(a.easeDur.float64 * span.perFrame)))
 
-func at*(r: Ramp, local: int): float32 =
+func at*(r: Ramp, local: float64): float32 =
   ## The ramp's value `local` steps into the section.
   if r.at.len == 0 or r.kf.len <= 1:
     return sampleKf(r.kf, applyEase(r.curve, clipT(local, r.easeLen)))
-  let x = local.float64
-  if x <= r.at[0]: return r.kf[0]
+  if local <= r.at[0]: return r.kf[0]
   for i in 1 ..< r.kf.len:
-    if x < r.at[i]:
-      let u = float32((x - r.at[i - 1]) / (r.at[i] - r.at[i - 1]))
+    if local < r.at[i]:
+      let u = float32((local - r.at[i - 1]) / (r.at[i] - r.at[i - 1]))
       return r.kf[i - 1] + (r.kf[i] - r.kf[i - 1]) * applyEase(r.curve, u)
   r.kf[^1]
+
+func at*(r: Ramp, local: int): float32 {.inline.} = r.at(local.float64)
 
 func timedKeys*(a: Action, kf: seq[float32], kt: seq[KfTime], clipDur: int,
     fps: float64): seq[(int, float32)] =

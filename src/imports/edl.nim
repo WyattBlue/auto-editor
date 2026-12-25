@@ -4,7 +4,7 @@
 ## transitions. Markers come from Avid's `* LOC:` comments and from the
 ## events of a Resolve marker list.
 ##
-## An EDL carries no frame rate. The one asked for with `--frame-rate` is
+## An EDL carries no frame rate. The one asked for with `--time-base` is
 ## used; otherwise the first video file's, or failing that one guessed from
 ## the highest frame number the timecodes reach.
 
@@ -465,7 +465,7 @@ proc resolveSources(p: var Parsed, edlDir: string, interner: var StringInterner)
           line.src = interner.intern(resolvePath(name, edlDir))
 
 proc edlRead*(path: string, interner: var StringInterner,
-    frameRate: AVRational): v3 =
+    timebase: AVRational): v3 =
   let text = (try: readFile(path) except IOError: error "Cannot read: " & path)
   var parsed = parse(text)
   if parsed.events.len == 0:
@@ -486,7 +486,7 @@ proc edlRead*(path: string, interner: var StringInterner,
           except AutoEditorError:
             discard
 
-  var tb = frameRate
+  var tb = timebase
   if not tb.isValid:
     for src in sources:
       let mi = probed[src]
@@ -495,7 +495,7 @@ proc edlRead*(path: string, interner: var StringInterner,
         break
   if not tb.isValid:
     tb = guessRate(parsed)
-    warning &"EDL has no frame rate; assumed {tb.float64:.3f} (set --frame-rate to override)"
+    warning &"EDL has no frame rate; assumed {tb.float64:.3f} (set --time-base to override)"
 
   var im = Importer(base: timecodeBase(tb))
   for src in sources:

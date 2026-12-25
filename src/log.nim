@@ -113,6 +113,8 @@ type VideoSettings* = object
   scale*: float = 1.0
   crf*: int8 = -1
   scaleSet*: bool = false
+  frameRate*: AVRational = AVRational(num: 0, den: 0) # 0/0: the timeline's time base
+  vfr*: bool = false # each source frame once, at its own time
 
 type AudioSettings* = object
   codec*: string = "auto"
@@ -193,7 +195,7 @@ type mainArgs* = object
   ytDlpExtras*: string
 
   # Timeline Options
-  frameRate*: AVRational = AVRational(num: 0, den: 0)
+  timebase*: AVRational = AVRational(num: 0, den: 0)
 
   # Licensing
   licenseKey*: string # -k/--license-key; gates paid features (see license.nim)

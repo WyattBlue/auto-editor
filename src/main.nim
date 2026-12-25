@@ -181,15 +181,15 @@ proc parseSampleRate(val: string): cint =
     error &"Samplerate must be in range [{minSampleRate}, {maxSampleRate}]: '{val}'"
   result = cint(hz)
 
-proc frameRateArg(val: string): AVRational =
+proc frameRateArg(val, flag: string): AVRational =
   result = (try: parseFrameRate(val) except ValueError as e: error e.msg)
   if result == AVRational(num: 2997, den: 100):
-    warning "29.97 is not the NTSC rate; use `-r ntsc` for 30000/1001"
+    warning &"29.97 is not the NTSC rate; use `{flag} ntsc` for 30000/1001"
   elif result == AVRational(num: 2997, den: 125) or
       result == AVRational(num: 1199, den: 50):
-    warning &"{val} is not the NTSC film rate; use `-r ntsc_film` for 24000/1001"
+    warning &"{val} is not the NTSC film rate; use `{flag} ntsc_film` for 24000/1001"
   elif result == AVRational(num: 2997, den: 50):
-    warning "59.94 is not the NTSC rate; use `-r 60000/1001`"
+    warning &"59.94 is not the NTSC rate; use `{flag} 60000/1001`"
 
 when not defined(emscripten):
   proc wantStreams(args: mainArgs): (bool, bool) =
@@ -448,7 +448,8 @@ proc setLabeledEdit(args: var mainArgs, label: int, expr: EditExpr) =
 const mainArgumentOptions = {
   coEdit, coWhenActive, coWhenInactive, coMargin, coIntroMargin, coOutroMargin,
   coSmooth, coTransition, coOutput, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
-  coVideoSpeed, coExport, coFrameRate, coSampleRate, coResolution, coBackground,
+  coVideoSpeed, coExport, coTimebase, coFrameRate, coSampleRate, coResolution,
+  coBackground,
   coYtDlpLocation, coOutputFormat, coYtDlpExtras, coProgress, coVcodec,
   coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coScale, coFont, coAcodec,
   coLayout, coAudioBitrate, coAudioNormalize, coKey, coWhen,
@@ -602,8 +603,13 @@ judge making cuts.
       except ValueError as e: error e.msg
     of coSampleRate:
       args.sampleRate = parseSampleRate(key)
+    of coTimebase:
+      args.timebase = frameRateArg(key, "-tb")
     of coFrameRate:
-      args.frameRate = frameRateArg(key)
+      if key == "vfr":
+        (video.vfr, video.frameRate) = (true, AVRational(num: 0, den: 0))
+      else:
+        (video.vfr, video.frameRate) = (false, frameRateArg(key, "-r"))
     of coVcodec:
       video.codec = codecAlias(key)
     of coVideoBitrate:

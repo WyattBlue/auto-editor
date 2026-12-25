@@ -230,8 +230,8 @@ Examples:
 
   OptDef(names: "-ex, --export", c: cTl, datum: coExport,
     metavar: "EXPORT:ATTRS?", help: "Choose the export mode"),
-  OptDef(names: "-tb, --time-base, -r, -fps, --frame-rate", c: cTl, datum: coFrameRate,
-    metavar: "NUM", help: "Set timeline frame rate"),
+  OptDef(names: "-tb, --time-base", c: cTl, datum: coTimebase, metavar: "NUM",
+    help: "Set the timeline's time base: the frames per second its cuts are counted in (default is the input's frame rate)"),
   OptDef(names: "-ar, --sample-rate", c: cTl, datum: coSampleRate, metavar: "NAT",
     help: "Set timeline sample rate"),
   OptDef(names: "-res, --resolution", c: cTl, datum: coResolution,
@@ -280,6 +280,9 @@ Examples:
     metavar: "ENCODER", help: "Set video codec for output media"),
   OptDef(names: "-b:v, --video-bitrate", c: cVid, datum: coVideoBitrate,
     metavar: "BITRATE", help: "Set the number of bits per second for video"),
+  OptDef(names: "-r, -fps, --frame-rate", c: cVid, datum: coFrameRate,
+    metavar: "NUM|vfr", help: """
+Set the video's frame rate, or `vfr` to show each source frame once, at its own time. (default is the time base)"""),
   OptDef(names: "-crf", c: cVid, datum: coCrf, metavar: "NUM",
     help: "Set the Constant Rate Factor for quality-based encoding. Lower = better quality. [0-63]"),
   OptDef(names: "-g, --gop", c: cVid, datum: coGop, metavar: "NUM",
