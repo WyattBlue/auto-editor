@@ -2568,6 +2568,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     var n = (if vfr: 0'i64 else: clock.firstAt(startIndex))
     var pos = startIndex.float64
     var lastPts = -1'i64
+    var heldPts = -1'i64 # when a frame too short to show would have started
     while true:
       var index: int64
       if vfr:
@@ -2766,6 +2767,19 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         # Two changes closer than the time base can tell apart still each
         # get a frame.
         pts = max(int64(round(pos * vfrPerFrame)), lastPts + 1)
+        # A cut rarely lands on a source's frame, and can leave one showing
+        # for microseconds beside it. Under a millisecond, which Matroska
+        # can't time, the frame after starts in its place; one at the very
+        # end is dropped.
+        if next - pos < tl.tb.float / 1000.0 and heldPts < 0 and
+            (next < tl.len.float64 or lastPts >= 0):
+          if next < tl.len.float64: heldPts = pts
+          dec frameNo
+          pos = next
+          continue
+        if heldPts >= 0:
+          pts = heldPts
+          heldPts = -1
         dur = max(int64(round(next * vfrPerFrame)) - pts, 1)
         lastPts = pts
 
