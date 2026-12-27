@@ -941,6 +941,9 @@ proc setStreamTo0*(tl: var v3, interner: var StringInterner) =
   for layer in tl.a.mitems:
     for clip in layer.mitems:
       if clip.stream > 0:
-        clip.src = interner.intern(makeTrack(clip.stream, clip.src[]))
+        # A clip without a source, as a silenced hold is, has nothing to
+        # split out: it stays the gap it is.
+        if clip.src != nil:
+          clip.src = interner.intern(makeTrack(clip.stream, clip.src[]))
         clip.stream = 0
   tl.updateNumberOfSrc()
