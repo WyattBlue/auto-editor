@@ -732,13 +732,22 @@ judge making cuts.
           block:
             let (rawFile, rawPath) = createTempFile("auto-editor-mic-raw-", ".mka")
             rawFile.close()
+            # What was said can't be said again: once the file holds
+            # anything, a failure leaves it where it is.
+            var kept = false
             defer:
-              if fileExists(rawPath):
+              if not kept and fileExists(rawPath):
                 removeFile(rawPath)
-            recordMic(rawPath, addr stopMicCapture)
-            micCaptureActive = false
-            transcodeAudio(rawPath, capturePath, 0, args.sampleRate,
-              recordingCodec)
+            try:
+              recordMic(rawPath, addr stopMicCapture)
+              micCaptureActive = false
+              transcodeAudio(rawPath, capturePath, 0, args.sampleRate,
+                recordingCodec)
+            except AutoEditorError as e:
+              kept = (try: getFileSize(rawPath) > 0 except OSError: false)
+              if kept:
+                error e.msg & "\nThe recording is kept at: " & rawPath
+              raise
         else:
           recordMic(capturePath, addr stopMicCapture)
           micCaptureActive = false

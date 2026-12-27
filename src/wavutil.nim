@@ -53,7 +53,13 @@ proc selectEncoderLayout(ctx: ptr AVCodecContext, inputLayout: ptr AVChannelLayo
       0.cuint, addr configPtr, addr num)
 
   if configPtr == nil or num <= 0:
-    discard av_channel_layout_copy(addr ctx.ch_layout, inputLayout)
+    # A capture device, or a WAV without a channel mask, says how many
+    # channels and not which: an encoder that lists no layouts, as aac,
+    # then refuses it. The usual layout for that many is what it means.
+    if inputLayout.order == 0 and inputLayout.nb_channels > 0: # ORDER_UNSPEC
+      av_channel_layout_default(addr ctx.ch_layout, inputLayout.nb_channels)
+    else:
+      discard av_channel_layout_copy(addr ctx.ch_layout, inputLayout)
     return
 
   let layouts = cast[ptr UncheckedArray[AVChannelLayout]](configPtr)
