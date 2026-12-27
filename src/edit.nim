@@ -323,25 +323,36 @@ proc frameCount(lengths: var MediaLengths, container: InputContainer,
   round((lengths.mediaLength(container, input) * tb).float64).int
 
 proc evalEdit(e: EditExpr, container: InputContainer, input: string,
-    tb: AVRational, bar: Bar, lengths: var MediaLengths): seq[bool] =
-  ## Which frames of `input` at `tb` `e` marks active.
+    tb: AVRational, bar: Bar, lengths: var MediaLengths,
+    unread: var bool): seq[bool] =
+  ## Which frames of `input` at `tb` `e` marks active. `unread` holds while
+  ## nothing has read `container` since it was opened.
   case e.op
   of eoOr:
-    result = evalEdit(e.operands[0], container, input, tb, bar, lengths)
+    result = evalEdit(e.operands[0], container, input, tb, bar, lengths, unread)
     for i in 1 ..< e.operands.len:
-      result = result or evalEdit(e.operands[i], container, input, tb, bar, lengths)
+      result = result or evalEdit(e.operands[i], container, input, tb, bar, lengths, unread)
   of eoAnd:
-    result = evalEdit(e.operands[0], container, input, tb, bar, lengths)
+    result = evalEdit(e.operands[0], container, input, tb, bar, lengths, unread)
     for i in 1 ..< e.operands.len:
-      result = result and evalEdit(e.operands[i], container, input, tb, bar, lengths)
+      result = result and evalEdit(e.operands[i], container, input, tb, bar, lengths, unread)
   of eoXor:
-    result = evalEdit(e.operands[0], container, input, tb, bar, lengths)
+    result = evalEdit(e.operands[0], container, input, tb, bar, lengths, unread)
     for i in 1 ..< e.operands.len:
-      result = result xor evalEdit(e.operands[i], container, input, tb, bar, lengths)
+      result = result xor evalEdit(e.operands[i], container, input, tb, bar, lengths, unread)
   of eoNot:
-    return not evalEdit(e.operands[0], container, input, tb, bar, lengths)
+    return not evalEdit(e.operands[0], container, input, tb, bar, lengths, unread)
   of eoMethod:
     let m = e.m
+    # Any method may read the container; only the first audio analysis is
+    # handed it unread.
+    var fresh = unread
+    unread = false
+    template levels(stream: int16, channelIndex: int): seq[Unorm16] =
+      let first = fresh
+      fresh = false
+      audio(bar, container, input, tb, stream, channelIndex, first)
+
     case m.kind
     of ekAudio:
       func streamChannel(i: int): int {.raises: [].} =
@@ -367,8 +378,7 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
           else:
             let channelIndex = streamChannel(i)
             if channelIndex >= -1:
-              result.orWithThreshold(
-                audio(bar, container, input, tb, i.int16, channelIndex), m.threshold)
+              result.orWithThreshold(levels(i.int16, channelIndex), m.threshold)
               matched = true
         if not matched:
           if undecodable > 0 and undecodable == container.audio.len:
@@ -381,8 +391,7 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
         if channelIndex < -1:
           let layout = $addr container.audio[m.stream].codecpar.ch_layout
           error &"audio: channel '{m.channel}' does not exist in stream {m.stream} ({layout})."
-        result.orWithThreshold(
-          audio(bar, container, input, tb, m.stream.int16, channelIndex), m.threshold)
+        result.orWithThreshold(levels(m.stream.int16, channelIndex), m.threshold)
     of ekMotion:
       let r = m.region
       result.orWithThreshold(motion(bar, container, input, tb, m.stream.int16,
@@ -415,10 +424,13 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
       return newSeq[bool](lengths.frameCount(container, input, tb))
 
 proc interpretEdit*(args: mainArgs, container: InputContainer, input: string,
-    tb: AVRational, bar: Bar, lengths: var MediaLengths): seq[uint8] =
-  ## `lengths` takes the input's length if the edit had to find it.
+    tb: AVRational, bar: Bar, lengths: var MediaLengths,
+    fresh = false): seq[uint8] =
+  ## `lengths` takes the input's length if the edit had to find it. `fresh`
+  ## says nothing has read `container` since it was opened.
+  var unread = fresh
   # Label 1: the default `--edit` method. Maps the boolean mask onto 0/1.
-  let base = evalEdit(args.edit, container, input, tb, bar, lengths)
+  let base = evalEdit(args.edit, container, input, tb, bar, lengths, unread)
   result = newSeq[uint8](base.len)
   for i in 0 ..< base.len:
     if base[i]:
@@ -428,7 +440,7 @@ proc interpretEdit*(args: mainArgs, container: InputContainer, input: string,
   # be longer than the running result (e.g. differing stream lengths); extend
   # with 0 (silent) so the merge covers every sample.
   for le in args.labeledEdits:
-    let mask = evalEdit(le.expr, container, input, tb, bar, lengths)
+    let mask = evalEdit(le.expr, container, input, tb, bar, lengths, unread)
     if mask.len > result.len:
       result.setLen(mask.len)
     let lbl = uint8(le.label)

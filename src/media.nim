@@ -191,6 +191,10 @@ proc container*(p: Probes, path: string): InputContainer =
   result = (try: av.open(path) except IOError as e: error e.msg)
   p.cns[path] = result
 
+func holds*(p: Probes, path: string): bool =
+  ## Whether `path` is open already, and so may have been read.
+  path in p.cns
+
 proc probe*(p: Probes, path: string): MediaInfo =
   ## `path`'s media info, probed once while `p` keeps it. `p` may be nil.
   if p == nil: return initMediaInfo(path)

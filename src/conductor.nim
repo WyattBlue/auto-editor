@@ -561,6 +561,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
       var appended: Table[(int, int), Actions]
 
       for i in 0 ..< args.inputs.len:
+        let fresh = probes == nil or not probes.holds(args.inputs[i])
         let container =
           if probes != nil: probes.container(args.inputs[i])
           else: (try: av.open(args.inputs[i]) except IOError as e: error e.msg)
@@ -574,7 +575,8 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
             if avgFr.isValid:
               tb = makeSaneTimebase(avgFr)
 
-        var labels = interpretEdit(args, container, args.inputs[i], tb, bar, lengths)
+        var labels = interpretEdit(args, container, args.inputs[i], tb, bar,
+          lengths, fresh)
         let tbf = tb.float64
         let startMargin = toTb(args.margin[0], tbf)
         let endMargin = toTb(args.margin[1], tbf)
