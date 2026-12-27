@@ -369,9 +369,16 @@ proc audio*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   if stream < 0 or stream >= container.audio.len:
     error &"audio: audio stream '{stream}' does not exist."
 
+  # The shared container may have been read already, and a seek back never
+  # gives what a just-opened file does: it restarts at the first video
+  # keyframe, past any audio before it, and the demuxer forgets which samples
+  # of an encoder's priming to trim. So the audio is read from its own.
+  let container = (try: av.open(path) except IOError as e: error e.msg)
+  defer: container.close()
+  if stream >= container.audio.len:
+    error &"audio: audio stream '{stream}' does not exist."
+
   let audioStream: ptr AVStream = container.audio[stream]
-  # Rewind so a shared container can be re-read for additional streams.
-  container.seek(0)
   let errorsBefore = decodeErrors
 
   var processor = AudioProcessor(codecCtx: initDecoder(audioStream.codecpar),
