@@ -158,8 +158,8 @@ let alsa = Package(
 )
 let libvpl = Package(
   name: "libvpl",
-  sourceUrl: "https://github.com/intel/libvpl/archive/refs/tags/v2.17.0.tar.gz",
-  sha256: "4de3e2faf1e8307fb282e4a43f443191810f6a6b0a484fffa7995ba1c814c6ec",
+  sourceUrl: "https://github.com/intel/libvpl/archive/refs/tags/v2.18.0.tar.gz",
+  sha256: "94c7cec85c81564f5d3c2f0226dfd74c72cdcc35ab881a4b143d27ec6c2028be",
   buildSystem: "cmake",
   buildArguments: @[
     "-DINSTALL_LIB=ON",
@@ -198,8 +198,8 @@ let vpx = Package(
 )
 let dav1d = Package(
   name: "dav1d",
-  sourceUrl: "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2",
-  sha256: "afc5378daba30eafd11d7b4f0ec863270d7b175f38393a2e1e0ff76f3a45c8b9",
+  sourceUrl: "https://code.videolan.org/videolan/dav1d/-/archive/1.6.0/dav1d-1.6.0.tar.bz2",
+  sha256: "5df52713ac44bb3465aa423ff6000974a783ff09d6b0bff4099488ea30bdc061",
   buildSystem: "meson",
   buildArguments: @["-Denable_docs=false", "-Denable_tools=false",
     "-Denable_examples=false", "-Denable_tests=false"],
@@ -348,7 +348,7 @@ func dirName(package: Package): string =
   if package.name == "libvpx":
     return "libvpx-1.17.0"
   if package.name == "libvpl":
-    return "libvpl-2.17.0"
+    return "libvpl-2.18.0"
   if package.name == "nv-codec-headers":
     return "nv-codec-headers-n13.0.19.1"
   if package.name == "amf-headers":
