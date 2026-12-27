@@ -437,8 +437,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
   for span in spans:
     if span.rendered: blends.add span.srcStart .. span.srcEnd - 1
   if blends.len > 0:
-    var unused: ptr AVStream
-    (blendEncoder, unused, blended) = makeNewVideoFrames(output, timeline,
+    (blendEncoder, _, blended) = makeNewVideoFrames(output, timeline,
       args, video, cache, only = blends, encode = false)
 
   debug &"Using {label} partial-lossless rendering: copying " &

@@ -14,7 +14,7 @@ type
                     ## `srcEnd`, made by the timeline's renderer: a transition
   SmartPlanStats* = object
     copiedFrames*, encodedFrames*: int64
-    copySpans*, encodeSpans*, encodeRuns*: int
+    encodeSpans*, encodeRuns*: int
 
 func addSpan(spans: var seq[SmartSpan], kind: SmartSpanKind,
     srcStart, srcEnd, outStart: int64) =
@@ -120,7 +120,6 @@ func smartPlanStats*(spans: openArray[SmartSpan]): SmartPlanStats =
     case span.kind
     of ssCopy:
       result.copiedFrames += frames
-      inc result.copySpans
       inEncodeRun = false
     of ssEncode:
       result.encodedFrames += frames

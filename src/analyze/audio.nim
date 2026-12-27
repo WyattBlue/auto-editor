@@ -433,7 +433,7 @@ proc streamPeaks*(input: string, stream, samplesPerBucket: int,
       container.startPts(audioStream), stream = audioStream)
     avcodec_flush_buffers(processor.codecCtx)
   let endSample = if lengthSamples < 0: int64.high else: startSample + lengthSamples
-  for c in 0 ..< n:
+  for _ in 0 ..< n:
     result.add WaveWindow(sampleRate: rate, samplesPerBucket: samplesPerBucket,
       firstSample: -1)
   let bar = initBar(BarType.none) # for the cancel flag

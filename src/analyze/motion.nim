@@ -478,7 +478,7 @@ iterator motionness*(processor: var VideoProcessor, width, blur: int32,
           firstTime = false
 
         # Yield value for each frame index between previous and current
-        for i in 0 ..< index - prevIndex:
+        for _ in 0 ..< index - prevIndex:
           yield value
 
         swap(prevFrame, currentFrame)

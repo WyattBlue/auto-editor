@@ -461,7 +461,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   var earliestVideoIndex = none(float64)
   var latestAudioIndices: seq[float64] = @[]
-  for i in 0..<audioFrameIters.len:
+  for _ in 0..<audioFrameIters.len:
     latestAudioIndices.add(-Inf)
 
   var videoFrame: ptr AVFrame

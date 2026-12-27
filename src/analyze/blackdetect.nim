@@ -114,7 +114,7 @@ iterator blackness*(processor: var VideoProcessor, pixelBlack: float32): Unorm16
           blackCount += dark.int
 
     let value = toUnorm16(float32(blackCount) / float32(w * h))
-    for i in 0 ..< index - prevIndex:
+    for _ in 0 ..< index - prevIndex:
       yield value
     prevIndex = index
 
