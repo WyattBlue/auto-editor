@@ -22,6 +22,10 @@
  - The `resolve` and `resolve-fcp7` exports no longer crash on a clip with no source or zero speed on a second or later audio stream.
  - A timeline written with `brighthue`, `contrast` and `saturation` side by side reads back, instead of failing with "Unknown action".
  - An export of a timeline with several sources lists them in the same order every run.
+ - A huge `--scale` is an error instead of wrapping to a 2x2 video, and `--scale` must be greater than 0.
+ - The `v1` and `v2` exports no longer crash on an audio-only input with an added picture layer.
+ - `whisper` on an x86-64 CPU without AVX2 gives an error instead of dying with "Illegal instruction".
+ - A `:mic` recording that fails to transcode is kept, and the error says where. Recording to `aac` on Linux no longer fails with "Unsupported channel layout".
 
 ## Misc.
  - The MP3 encoder is now flame.
