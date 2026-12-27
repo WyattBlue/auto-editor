@@ -116,15 +116,19 @@ func firstSource*(self: v3): ptr string {.raises: [].} =
       return alayer[0].src
   return nil
 
-func uniqueSources*(self: v3): HashSet[ptr string] {.raises: [].} =
-  for vlayer in self.v:
-    for video in vlayer:
-      if video.src != nil:
-        result.incl(video.src)
-  for alayer in self.a:
-    for audio in alayer:
-      if audio.src != nil:
-        result.incl(audio.src)
+func uniqueSources*(self: v3): OrderedSet[ptr string] {.raises: [].} =
+  ## Every source a clip uses, in the order the layers first use them. A
+  ## plain set's order follows the pointers' addresses, which change from run
+  ## to run, and so did whatever was numbered by it.
+  var last: ptr string = nil # neighboring clips mostly share a source
+  template take(layers: seq[seq[Clip]]) =
+    for layer in layers:
+      for clip in layer:
+        if clip.src != last:
+          last = clip.src
+          if last != nil: result.incl last
+  take self.v
+  take self.a
 
 proc updateNumberOfSrc*(self: var v3) {.raises: [].} =
   self.numberOfSrc = self.uniqueSources.len

@@ -1221,11 +1221,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     encoderCtx.thread_count = 0
 
   # Reference source for encoder config (color/pix_fmt/SAR): the first real,
-  # non-still video in layer and clip order, so the base layer wins. Not from
-  # uniqueSources, whose order follows the `ptr string` keys' addresses and so
-  # changes from run to run. An audio-only `add` timeline may have only still
-  # images over a synthesized background, in which case yuv420p defaults are
-  # used.
+  # non-still video in layer and clip order, so the base layer wins. An
+  # audio-only `add` timeline may have only still images over a synthesized
+  # background, in which case yuv420p defaults are used.
   var firstSrc: ptr string = nil
   block pick:
     for layer in tl.v:
