@@ -10,6 +10,8 @@ type
     kind*: SmartSpanKind
     srcStart*, srcEnd*: int64
     outStart*: int64
+    rendered*: bool ## an encoded span of timeline frames `srcStart` up to
+                    ## `srcEnd`, made by the timeline's renderer: a transition
   SmartPlanStats* = object
     copiedFrames*, encodedFrames*: int64
     copySpans*, encodeSpans*, encodeRuns*: int
@@ -50,6 +52,66 @@ func smartRenderPlan*(clips: openArray[Clip], keyframes: openArray[int64],
         cursor = gopEnd
         inc i
     result.addSpan(ssEncode, cursor, clipSrcEnd, clip.start + cursor - clip.offset)
+
+func outsideWindows*(clips: openArray[Clip], windows: openArray[TransitionWindow],
+    tlLen: int64): tuple[ok: bool, parts: seq[Clip], windows: seq[Slice[int64]]] =
+  ## The clips with the transition windows cut out of them, and the windows'
+  ## frames, both in timeline order. A window blends whatever clips are under
+  ## it; every other frame has to be one clip's, or it isn't `ok`.
+  var spans: seq[Slice[int64]]
+  for w in windows:
+    let span = max(w.start, 0) .. min(w.start + w.dur, tlLen) - 1
+    if span.len > 0: spans.add span
+  spans.sort(proc(a, b: Slice[int64]): int = cmp(a.a, b.a))
+  for i in 1 ..< spans.len:
+    if spans[i].a <= spans[i - 1].b: return
+
+  for clip in clips:
+    var at = clip.start
+    let stop = clip.start + clip.dur
+    template part(upTo: int64) =
+      if upTo > at:
+        var piece = clip
+        piece.start = at
+        piece.offset = clip.offset + (at - clip.start)
+        piece.dur = upTo - at
+        result.parts.add piece
+    for span in spans:
+      if span.b < at: continue
+      if span.a >= stop: break
+      part(span.a)
+      at = max(at, span.b + 1)
+    part(stop)
+  result.parts.sort(proc(a, b: Clip): int = cmp(a.start, b.start))
+
+  var expected = 0'i64
+  var w = 0
+  for piece in result.parts:
+    while w < spans.len and spans[w].a == expected:
+      expected = spans[w].b + 1
+      inc w
+    if piece.start != expected: return
+    expected = piece.start + piece.dur
+  while w < spans.len and spans[w].a == expected:
+    expected = spans[w].b + 1
+    inc w
+  if expected != tlLen or w != spans.len: return
+  result.ok = true
+  result.windows = spans
+
+func withRendered*(spans: openArray[SmartSpan],
+    windows: openArray[Slice[int64]]): seq[SmartSpan] =
+  ## `spans` with one more for each of `windows`, in output order.
+  var w = 0
+  template upTo(before: int64) =
+    while w < windows.len and windows[w].a < before:
+      result.add SmartSpan(kind: ssEncode, srcStart: windows[w].a,
+        srcEnd: windows[w].b + 1, outStart: windows[w].a, rendered: true)
+      inc w
+  for span in spans:
+    upTo(span.outStart)
+    result.add span
+  upTo(high(int64))
 
 func smartPlanStats*(spans: openArray[SmartSpan]): SmartPlanStats =
   var inEncodeRun = false

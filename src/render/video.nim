@@ -1098,7 +1098,8 @@ func scaledVideoResolution*(resolution: (int32, int32),
 proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     args: mainArgs,
     video: VideoSettings, myCache: MediaCache, startIndex = 0'i64,
-    stop: ptr Atomic[bool] = nil, keep: VideoSources = nil):
+    stop: ptr Atomic[bool] = nil, keep: VideoSources = nil,
+    only: seq[Slice[int64]] = @[], encode = true):
     (ptr AVCodecContext, ptr AVStream, iterator(): (ptr AVFrame, float64)) =
   ## Frames from timeline frame `startIndex` on, each with where on the
   ## timeline it starts: a whole timeline frame, unless the video has a frame
@@ -1106,6 +1107,11 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   ## call, freeing what it holds (a preview abandons a render this way).
   ## With `keep`, sources' decoders come from it and stay in it at the end,
   ## for the next render to pick up where this one left off.
+  ## With `only`, spans of timeline frames in order, just the frames that
+  ## start in one of them.
+  ## Without `encode`, the frames are all that's wanted: `output` gets no
+  ## stream, and the encoder is only set up, never opened, to say what a
+  ## render's frames would be like. The stream returned is nil.
   # What this returns outlives the call, and capturing a timeline would copy
   # it whole. So it is borrowed, by a pointer the caller takes: the address of
   # a `v3` parameter can be that of a temporary made for the call. The caller
@@ -1193,15 +1199,21 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   var mattes: seq[tuple[key: MatteKey, matte: ptr AVFrame, usedAt: int64]] = @[]
   let needsScaling = video.scale != 1.0
 
-  debug &"Creating video stream with codec: {video.codec}"
+  if encode: debug &"Creating video stream with codec: {video.codec}"
   let wanted = initCodec(video.codec)
   if wanted != nil and wanted.`type` != AVMEDIA_TYPE_VIDEO:
     error &"{video.codec} isn't a video encoder"
-  var (outputStream, encoderCtx) = output.addStream(video.codec, targetFps,
+  var outputStream: ptr AVStream = nil
+  var encoderCtx: ptr AVCodecContext
+  if encode:
+    (outputStream, encoderCtx) = output.addStream(video.codec, targetFps,
       lang = tl.langs[0], width = targetWidth, height = targetHeight)
+  else:
+    encoderCtx = initEncoder(video.codec)[1]
+    encoderCtx.pix_fmt = AV_PIX_FMT_YUV420P # as a new stream's starts out
   var codec = encoderCtx.codec
 
-  if codec.id == ID_HEVC:
+  if codec.id == ID_HEVC and encode:
     const codecTag = fourccToInt("hvc1") # for QuickTime
     outputStream.codecpar.codec_tag = codecTag
     encoderCtx.codec_tag = codecTag
@@ -1209,7 +1221,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   encoderCtx.framerate = targetFps
   if vfr:
     encoderCtx.time_base = outTb
-    outputStream.time_base = outTb
+    if encode: outputStream.time_base = outTb
     # A frame lasts until the next, which only the last frame's packet has
     # to say for itself.
     encoderCtx.flags |= AV_CODEC_FLAG_FRAME_DURATION
@@ -1368,24 +1380,25 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     encoderCtx.colorspace = 2 # AVCOL_SPC_UNSPECIFIED
     encoderCtx.color_range = 0 # AVCOL_RANGE_UNSPECIFIED
 
-  encoderCtx.open()
-  pix_fmt = encoderCtx.pix_fmt
-  if avcodec_parameters_from_context(outputStream.codecpar, encoderCtx) < 0:
-    error "Could not copy encoder parameters to stream"
+  if encode:
+    encoderCtx.open()
+    pix_fmt = encoderCtx.pix_fmt
+    if avcodec_parameters_from_context(outputStream.codecpar, encoderCtx) < 0:
+      error "Could not copy encoder parameters to stream"
 
-  let templateVid =
-    if tl.templateFile != nil: myCache.getContainer(tl.templateFile).video
-    else: @[]
-  if templateVid.len > 0:
-    let srcPar = templateVid[0].codecpar
-    let sd = av_packet_side_data_get(srcPar.coded_side_data,
-        srcPar.nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX)
-    if sd != nil and sd.size > 0:
-      let dstPar = outputStream.codecpar
-      let dst = av_packet_side_data_new(addr dstPar.coded_side_data,
-          addr dstPar.nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX, sd.size, 0)
-      if dst != nil:
-        copyMem(dst.data, sd.data, sd.size)
+    let templateVid =
+      if tl.templateFile != nil: myCache.getContainer(tl.templateFile).video
+      else: @[]
+    if templateVid.len > 0:
+      let srcPar = templateVid[0].codecpar
+      let sd = av_packet_side_data_get(srcPar.coded_side_data,
+          srcPar.nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX)
+      if sd != nil and sd.size > 0:
+        let dstPar = outputStream.codecpar
+        let dst = av_packet_side_data_new(addr dstPar.coded_side_data,
+            addr dstPar.nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX, sd.size, 0)
+        if dst != nil:
+          copyMem(dst.data, sd.data, sd.size)
 
   # Effects count time in timeline frames, or for a video that samples
   # between them, in `subFrames` parts of one.
@@ -2567,6 +2580,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     var pos = startIndex.float64
     var lastPts = -1'i64
     var heldPts = -1'i64 # when a frame too short to show would have started
+    var onlyAt = 0
     while true:
       var index: int64
       if vfr:
@@ -2576,6 +2590,13 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         index = at.tick
         pos = at.tick.float64 + at.frac
       if index >= tl.len: break
+      if only.len > 0:
+        while onlyAt < only.len and index > only[onlyAt].b: inc onlyAt
+        if onlyAt == only.len: break
+        if index < only[onlyAt].a:
+          if vfr: pos = only[onlyAt].a.float64
+          else: n = clock.firstAt(only[onlyAt].a)
+          continue
       if stop != nil and stop[].load(): break
       inc frameNo
       objList = @[]

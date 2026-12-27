@@ -3,7 +3,7 @@ from std/math import round
 import ../[action, av, ffmpeg, log, timeline]
 import ../util/rational
 import ./[h264, hevc, smart]
-from ./video import reformat
+from ./video import makeNewVideoFrames, reformat
 
 func readBit(data: ptr UncheckedArray[uint8], size: int, pos: var int): int =
   if pos >= size * 8:
@@ -229,17 +229,19 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   let source = tl.v[0][0].src
   if source == nil:
     skip "the first clip has no source"
-  var expectedStart = 0'i64
   for clip in tl.v[0]:
     if clip.src != source or clip.stream != 0:
       skip "the clips aren't all of one source's first video stream"
-    if clip.start != expectedStart:
-      skip "the clips leave a gap or overlap"
     if not tl.effects[clip.effects].isEmpty:
       skip "a clip has effects"
-    expectedStart = clip.start + clip.dur
-  if expectedStart != tl.len:
-    skip "the clips end before the timeline does"
+  # Only the timeline's renderer blends, so it makes a transition's frames,
+  # and the rest are the clips' with those cut out.
+  let (tiled, parts, windows) = outsideWindows(tl.v[0],
+    (if tl.windows.len > 0: tl.windows[0] else: @[]), tl.len)
+  if not tiled:
+    skip "the clips leave a gap or overlap outside a transition"
+  if parts.len == 0:
+    skip "every frame is in a transition"
 
   var input = try: av.open(source[])
               except IOError: return
@@ -270,12 +272,12 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   # packets keep their own times, which then collide with re-encoded frames'.
   if not steady:
     skip "the source's frame rate varies"
-  for clip in tl.v[0]:
+  for clip in parts:
     if clip.offset < 0 or clip.offset >= sourceEnd or
         clip.offset + clip.dur > sourceEnd + 1:
       skip "a clip reaches outside the source's frames"
 
-  let plan = smartRenderPlan(tl.v[0], keyframes, sourceEnd)
+  let plan = smartRenderPlan(parts, keyframes, sourceEnd).withRendered(windows)
   let stats = smartPlanStats(plan)
   let averageGop = averageGopFrames(keyframes, sourceEnd)
   if not smartPlanIsWorthwhile(stats, tl.len, sourceEnd, averageGop,
@@ -345,7 +347,7 @@ func holdsFrames(tb, frameTb: AVRational): bool =
   (frameTb.num.int64 * tb.den.int64) mod (frameTb.den.int64 * tb.num.int64) == 0
 
 proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
-    video: VideoSettings,
+    args: mainArgs, video: VideoSettings, cache: MediaCache,
     spans: seq[SmartSpan], keyframes: seq[int64], codecId: AVCodecID):
     (ptr AVStream, iterator(): (ptr AVPacket, int64)) =
   # What this returns outlives the call, and capturing a timeline would copy
@@ -427,6 +429,18 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
   let sourceDelay = max(sourceStream.codecpar.video_delay, 0).int64
   templateInput.close()
 
+  # A transition's frames come from the timeline's renderer, which only
+  # makes them: this encodes them, among the source's own.
+  var blendEncoder: ptr AVCodecContext = nil
+  var blended: iterator(): (ptr AVFrame, float64) = nil
+  var blends: seq[Slice[int64]]
+  for span in spans:
+    if span.rendered: blends.add span.srcStart .. span.srcEnd - 1
+  if blends.len > 0:
+    var unused: ptr AVStream
+    (blendEncoder, unused, blended) = makeNewVideoFrames(output, timeline,
+      args, video, cache, only = blends, encode = false)
+
   debug &"Using {label} partial-lossless rendering: copying " &
     &"{stats.copiedFrames}/{tl.len} frames across {spans.len} spans " &
     &"and {stats.encodeRuns} encoder runs"
@@ -459,6 +473,10 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
       av_frame_free(addr frame)
       avcodec_free_context(addr decoder)
       if stats.encodeSpans > 0: encInput.close()
+      if blended != nil:
+        # Past its last frame, the renderer frees what it holds.
+        if not finished(blended): discard blended()
+        avcodec_free_context(addr blendEncoder)
 
     # Runs of consecutive encode spans: each one's first and last span.
     var runFirst, runLast: seq[int]
@@ -553,7 +571,8 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
           # already past that keyframe, as after a cut within one GOP, has
           # only the frames between left to go through.
           let key = keyframes[max(upperBound(keyframes, span.srcStart) - 1, 0)]
-          if decodedTo < 0 or decodedTo >= span.srcStart or key > decodedTo + 1:
+          if not span.rendered and
+              (decodedTo < 0 or decodedTo >= span.srcStart or key > decodedTo + 1):
             encInput.seekToKeyBefore(encStream,
               av_rescale_q(span.srcStart, frameTb, encStream.time_base) +
               encInput.startPts(encStream))
@@ -565,8 +584,24 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
           while not finished:
             var src: ptr AVFrame = nil
             var upTo = 0'i64
-            let ret = avcodec_receive_frame(decoder, frame)
-            if ret == 0:
+            let ret =
+              if span.rendered: 0.cint
+              else: avcodec_receive_frame(decoder, frame)
+            if span.rendered:
+              let (made, _) = blended()
+              if system.finished(blended) or made == nil:
+                error "No frame for the transition at timeline frame " &
+                  $(span.srcStart + count)
+              # The renderer frees its frame as it makes the next.
+              var own = av_frame_clone(made)
+              if AVPixelFormat(own.format).limitedTwin == encoder.pix_fmt:
+                own.format = encoder.pix_fmt.cint
+                own.color_range = encoder.color_range
+              src = own.reformat(encoder.pix_fmt)
+              if src != own: av_frame_free(addr own)
+              upTo = span.srcStart + count
+              finished = upTo >= span.srcEnd - 1
+            elif ret == 0:
               let sourceFrame = int64(round((frame.time(encStream.time_base) -
                 float(encInput.startPts(encStream) * encStream.time_base)) *
                 float(tl.tb)))

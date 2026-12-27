@@ -89,7 +89,7 @@ proc checkAudioCtx(ctx: ptr AVCodecContext, rate: cint) =
   error &"samplerate '{rate}' not allowed for {ctx.codec.name}."
 
 proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mainArgs,
-    video: VideoSettings):
+    video: VideoSettings, cache: MediaCache):
     tuple[stream: ptr AVStream, packets: iterator(): (ptr AVPacket, int64)] =
   let encoder = initCodec(video.codec)
   if encoder == nil:
@@ -100,7 +100,8 @@ proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mai
     return
 
   (result.stream, result.packets) =
-    makePartialLossless(output, tl, video, spans, keyframes, encoder.id)
+    makePartialLossless(output, tl, args, video, cache, spans, keyframes,
+      encoder.id)
 
 proc dropUndecodableAudio*(tl: var v3, cache: MediaCache) =
   ## A timeline can name an audio stream this build has no decoder for: the
@@ -208,7 +209,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   if renderVideo:
     (vOutStream, videoPacketIter) =
-      output.makePartialLosslessVideo(addr renderTl, args, video)
+      output.makePartialLosslessVideo(addr renderTl, args, video, cache)
     partialLosslessVideo = vOutStream != nil
     if not partialLosslessVideo:
       (vEncCtx, vOutStream, videoFrameIter) =
