@@ -344,14 +344,13 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
     return not evalEdit(e.operands[0], container, input, tb, bar, lengths, unread)
   of eoMethod:
     let m = e.m
-    # Any method may read the container; only the first audio analysis is
-    # handed it unread.
+    # Any method may read the container; only its first analysis is handed
+    # it unread.
     var fresh = unread
     unread = false
-    template levels(stream: int16, channelIndex: int): seq[Unorm16] =
-      let first = fresh
+    proc takeFresh(): bool =
+      result = fresh
       fresh = false
-      audio(bar, container, input, tb, stream, channelIndex, first)
 
     case m.kind
     of ekAudio:
@@ -378,7 +377,8 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
           else:
             let channelIndex = streamChannel(i)
             if channelIndex >= -1:
-              result.orWithThreshold(levels(i.int16, channelIndex), m.threshold)
+              result.orWithThreshold(audio(bar, container, input, tb, i.int16,
+                channelIndex, takeFresh()), m.threshold)
               matched = true
         if not matched:
           if undecodable > 0 and undecodable == container.audio.len:
@@ -391,14 +391,16 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
         if channelIndex < -1:
           let layout = $addr container.audio[m.stream].codecpar.ch_layout
           error &"audio: channel '{m.channel}' does not exist in stream {m.stream} ({layout})."
-        result.orWithThreshold(levels(m.stream.int16, channelIndex), m.threshold)
+        result.orWithThreshold(audio(bar, container, input, tb, m.stream.int16,
+          channelIndex, takeFresh()), m.threshold)
     of ekMotion:
       let r = m.region
       result.orWithThreshold(motion(bar, container, input, tb, m.stream.int16,
-        m.width.int32, m.blur.int32, packUnorm24x4(r.x, r.y, r.w, r.h)), m.threshold)
+        m.width.int32, m.blur.int32, packUnorm24x4(r.x, r.y, r.w, r.h),
+        takeFresh()), m.threshold)
     of ekBlackdetect:
       result.orWithThreshold(blackdetect(bar, container, input, tb,
-        m.stream.int16, m.pixelBlack), m.threshold)
+        m.stream.int16, m.pixelBlack, takeFresh()), m.threshold)
     of ekSubtitle, ekWord:
       let name = if m.kind == ekWord: "word" else: "regex"
       let regexPattern =

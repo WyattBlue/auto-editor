@@ -111,7 +111,8 @@ iterator blackness*(processor: var VideoProcessor, pixelBlack: float32): Unorm16
     prevIndex = index
 
 proc blackdetect*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
-    stream: int16, pixelBlack: float32): seq[Unorm16] =
+    stream: int16, pixelBlack: float32, fresh = false): seq[Unorm16] =
+  ## `fresh` says nothing has read `container` since it was opened.
   let cacheArgs = &"{stream},{pixelBlack}"
   if not noCache:
     let cacheData = readCache[Unorm16](path, tb, "blackdetect", cacheArgs)
@@ -121,9 +122,13 @@ proc blackdetect*(bar: Bar, container: InputContainer, path: string, tb: AVRatio
   if stream < 0 or stream >= container.video.len:
     error &"blackdetect: video stream '{stream}' does not exist."
 
+  let (container, opened) = container.atStart(stream.int, fresh, path)
+  defer:
+    if opened: container.close()
+  if stream >= container.video.len:
+    error &"blackdetect: video stream '{stream}' does not exist."
+
   let videoStream: ptr AVStream = container.video[stream]
-  # Rewind so a shared container can be re-read for additional streams.
-  container.seek(0)
   let errorsBefore = decodeErrors
 
   var processor = VideoProcessor(formatCtx: container.formatContext,

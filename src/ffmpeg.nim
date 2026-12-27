@@ -107,6 +107,7 @@ const AV_PIX_FMT_GRAY8* = AVPixelFormat(8)
 proc av_pix_fmt_desc_get*(pix_fmt: AVPixelFormat): ptr AVPixFmtDescriptor {.importc,
     header: "<libavutil/pixdesc.h>".}
 
+const AV_PIX_FMT_FLAG_PAL* = 1'u64 shl 1
 const AV_PIX_FMT_FLAG_BITSTREAM* = 1'u64 shl 2
 const AV_PIX_FMT_FLAG_PLANAR* = 1'u64 shl 4
 const AV_PIX_FMT_FLAG_RGB* = 1'u64 shl 5

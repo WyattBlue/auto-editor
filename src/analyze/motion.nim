@@ -486,7 +486,8 @@ iterator motionness*(processor: var VideoProcessor, width, blur: int32,
         av_frame_unref(filteredFrame)
 
 proc motion*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
-    stream, width, blur: int32, rect: Unorm24x4): seq[Unorm16] =
+    stream, width, blur: int32, rect: Unorm24x4, fresh = false): seq[Unorm16] =
+  ## `fresh` says nothing has read `container` since it was opened.
   let cacheArgs = &"{stream},{width},{blur},{rect}"
   if not noCache:
     let cacheData = readCache[Unorm16](path, tb, "motion", cacheArgs)
@@ -496,9 +497,13 @@ proc motion*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   if stream < 0 or stream >= container.video.len:
     error &"motion: video stream '{stream}' does not exist."
 
+  let (container, opened) = container.atStart(stream.int, fresh, path)
+  defer:
+    if opened: container.close()
+  if stream >= container.video.len:
+    error &"motion: video stream '{stream}' does not exist."
+
   let videoStream: ptr AVStream = container.video[stream]
-  # Rewind so a shared container can be re-read for additional streams.
-  container.seek(0)
   let errorsBefore = decodeErrors
 
   var processor = VideoProcessor(formatCtx: container.formatContext,

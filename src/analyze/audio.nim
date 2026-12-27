@@ -370,13 +370,7 @@ proc audio*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   if stream < 0 or stream >= container.audio.len:
     error &"audio: audio stream '{stream}' does not exist."
 
-  # A seek back never gives what a just-opened file does: it restarts at the
-  # first video keyframe, past any audio before it, and the demuxer forgets
-  # which samples of an encoder's priming to trim. So the audio is read from
-  # a container nothing has read: the caller's, or one opened here.
-  let container =
-    if fresh: container
-    else: (try: av.open(path) except IOError as e: error e.msg)
+  let container = container.unread(fresh, path)
   defer:
     if not fresh: container.close()
   if stream >= container.audio.len:

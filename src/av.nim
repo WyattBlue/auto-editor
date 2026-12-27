@@ -589,6 +589,30 @@ proc close*(container: InputContainer) =
   av_packet_free(addr container.packet)
   avformat_close_input(addr container.formatContext)
 
+proc unread*(container: InputContainer, fresh: bool, path: string): InputContainer =
+  ## A container on `path` that nothing has read, to read audio from:
+  ## `container` when it is `fresh`, or the file opened again, which the
+  ## caller closes. A seek back doesn't give the audio a just-opened file
+  ## does: it restarts at the first video keyframe, past any audio before it,
+  ## and the demuxer forgets which samples of an encoder's priming to trim.
+  if fresh: container
+  else: (try: open(path) except IOError as e: error e.msg)
+
+proc atStart*(container: InputContainer, video: int, fresh: bool,
+    path: string): tuple[cn: InputContainer, opened: bool] =
+  ## A container to read video stream `video` from its first frame:
+  ## `container`, rewound unless it is `fresh`, or for paletted video the
+  ## file opened again, which the caller closes. A demuxer hands a palette
+  ## over with the first packet it reads and not again after a seek, so a
+  ## decoder started after a rewind draws every frame black.
+  if fresh:
+    return (container, false)
+  let desc = av_pix_fmt_desc_get(AVPixelFormat(container.video[video].codecpar.format))
+  if desc != nil and (desc.flags and AV_PIX_FMT_FLAG_PAL) != 0'u64:
+    return ((try: open(path) except IOError as e: error e.msg), true)
+  container.seek(0)
+  (container, false)
+
 type MediaCache* = ref object
   cns*: Table[ptr string, InputContainer]
 
