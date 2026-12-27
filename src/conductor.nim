@@ -739,7 +739,7 @@ proc planEdit*(args: var mainArgs): EditPlan =
     else:
       for a in group:
         if a.kind == actSpeed: speed *= a.val.float64
-        actions.add $a
+        actions.add a.texts
     result.chunks.add (start + offset, stop + offset, speed, actions)
     prevEnd = stop
   if prevEnd > 0: result.sourceFrames.add prevEnd

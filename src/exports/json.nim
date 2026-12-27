@@ -5,7 +5,7 @@ import ../util/color
 
 func effectGroupStrs(actions: Actions): seq[string] {.raises: [].} =
   if actions.isCut: return @["cut"]
-  for a in actions: result.add $a
+  for a in actions: result.add a.texts
 
 func effectGroupToJson(actions: Actions): JsonNode {.raises: [].} =
   %effectGroupStrs(actions)

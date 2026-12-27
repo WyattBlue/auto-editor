@@ -1,10 +1,21 @@
-import std/[json, strformat, tables]
+import std/[json, strformat, strutils, tables]
 import ../[action, av, ffmpeg, log, media, timeline]
 import ../lib/[audioutil, lang]
 import ../util/[color, rational]
 
-proc parseActionOrErr(val: string): Action {.raises: [AutoEditorError].} =
-  try: parseAction(val)
+proc addEffect(list: var seq[Action], val: string) {.raises: [AutoEditorError].} =
+  ## Add the action `val` holds. A color adjustment's fields are an action
+  ## each on the way in; older files hold them in one string, joined by
+  ## commas.
+  const colorFields = ["brighthue:", "contrast:", "saturation:"]
+  var isColor = false
+  for field in colorFields:
+    if val.startsWith(field): isColor = true
+  try:
+    if isColor:
+      for part in val.split(','): list.addFusing parseAction(part)
+    else:
+      list.addFusing parseAction(val)
   except ActionParseError as e: error e.msg
 
 type EffectMemo = Table[seq[string], uint32]
@@ -55,7 +66,7 @@ proc parseClip(node: JsonNode, interner: var StringInterner,
         group = aCut
         break
       elif effectStr != "nil":
-        list.add parseActionOrErr(effectStr)
+        list.addEffect effectStr
     if group.isEmpty:
       try: group = newActions(list)
       except ActionParseError: error "Too many actions"
@@ -273,7 +284,7 @@ proc parseV2*(jsonNode: JsonNode, interner: var StringInterner,
             group = aCut
             break
           elif s != "nil":
-            list.add parseActionOrErr(s)
+            list.addEffect s
         if group.isEmpty:
           try: group = newActions(list)
           except ActionParseError: error "Too many actions"
