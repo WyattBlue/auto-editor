@@ -592,6 +592,8 @@ judge making cuts.
       args.ytDlpExtras = key
     of coScale:
       video.scale = parseNum(key, expectingKey)
+      if not (video.scale > 0):
+        error &"{expectingKey} must be greater than 0"
       video.scaleSet = true
     of coFont:
       fallbackFont = key

@@ -1090,10 +1090,10 @@ func scaledVideoResolution*(resolution: (int32, int32),
     scale: float64): (int32, int32) =
   if scale == 1.0:
     return resolution
-  (
-    max(int32(round(resolution[0].float64 * scale)) and not 1'i32, 2),
-    max(int32(round(resolution[1].float64 * scale)) and not 1'i32, 2),
-  )
+  func side(n: int32): int32 =
+    # Held to an int32 as a float: converting one past it isn't checked.
+    int32(clamp(round(n.float64 * scale), 2.0, high(int32).float64)) and not 1'i32
+  (side(resolution[0]), side(resolution[1]))
 
 proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     args: mainArgs,
@@ -1182,6 +1182,13 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         (demuxer == "image2" or demuxer.endsWith("_pipe")))
 
   let (targetWidth, targetHeight) = scaledVideoResolution(tl.res, video.scale)
+  # FFmpeg's bound on a frame, whose planes it sizes in an int. Past it an
+  # encoder only says its arguments are invalid.
+  if (targetWidth.int64 + 128) * (targetHeight.int64 + 128) >= high(int32) div 8:
+    if video.scale == 1.0:
+      error &"A {targetWidth}x{targetHeight} video is larger than a frame can be"
+    error &"A scale of {video.scale} makes a {tl.res[0]}x{tl.res[1]} video " &
+      "larger than a frame can be"
   # Configured effect graphs, static source rotations included, one per key.
   # A frame can run several (a chain like `blur,brightness`, or an effect on
   # each layer), and a single slot would have them rebuild each other every
