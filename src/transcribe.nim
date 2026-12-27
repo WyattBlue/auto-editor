@@ -17,6 +17,16 @@ static void ae_quiet_log(enum ggml_log_level level, const char *text, void *user
     (void) level; (void) text; (void) user;
 }
 
+int ae_ggml_cpu_ok(void) {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") &&
+        __builtin_cpu_supports("bmi2");
+#else
+    return 1;
+#endif
+}
+
 void *ae_whisper_init(const char *model_path, int use_gpu, int verbose) {
     if (!verbose) {
         whisper_log_set(ae_quiet_log, NULL);
@@ -154,6 +164,7 @@ void ae_parakeet_free(void *ctx) {
 }
 """.}
 
+  proc ae_ggml_cpu_ok(): cint {.importc, nodecl, cdecl.}
   proc ae_whisper_init(modelPath: cstring, useGpu, verbose: cint): WhisperCtx {.
     importc, nodecl, cdecl.}
   proc ae_whisper_run(ctx: WhisperCtx, samples: ptr float32, nSamples: cint,
@@ -171,6 +182,7 @@ void ae_parakeet_free(void *ctx) {
     user: pointer): cint {.importc, nodecl, cdecl.}
   proc ae_parakeet_free(ctx: WhisperCtx) {.importc, nodecl, cdecl.}
 else:
+  proc ae_ggml_cpu_ok(): cint = 1
   proc ae_whisper_init(modelPath: cstring, useGpu, verbose: cint): WhisperCtx = nil
   proc ae_whisper_run(ctx: WhisperCtx, samples: ptr float32, nSamples: cint,
     language: cstring, translate: cint, nThreads: cint, initialPrompt: cstring,
@@ -405,6 +417,10 @@ proc run*(readPacket: PacketSource, audioStream: ptr AVStream,
           &"language (got: {locale}), and network access for the first-run model download"
     else:
       error "The 'apple' model needs a build made on macOS 26 or later"
+  elif ae_ggml_cpu_ok() == 0:
+    # ggml is built with these and can't pick at run time in a static
+    # build: without them the first matrix product is an illegal instruction.
+    error "This CPU lacks AVX2, FMA or BMI2, which this build's speech models need"
   elif useParakeet:
     wctx = ae_parakeet_init(model.cstring, 1, (if debug: 1.cint else: 0.cint))
     if wctx == nil:
