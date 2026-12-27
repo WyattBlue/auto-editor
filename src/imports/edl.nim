@@ -465,7 +465,7 @@ proc resolveSources(p: var Parsed, edlDir: string, interner: var StringInterner)
           line.src = interner.intern(resolvePath(name, edlDir))
 
 proc edlRead*(path: string, interner: var StringInterner,
-    timebase: AVRational): v3 =
+    timebase: AVRational, probes: Probes = nil): v3 =
   let text = (try: readFile(path) except IOError: error "Cannot read: " & path)
   var parsed = parse(text)
   if parsed.events.len == 0:
@@ -481,7 +481,7 @@ proc edlRead*(path: string, interner: var StringInterner,
       if line.src != nil and line.src notin probed:
         if fileExists(line.src[]):
           try:
-            probed[line.src] = initMediaInfo(line.src[])
+            probed[line.src] = probes.probe(line.src[])
             sources.add line.src
           except AutoEditorError:
             discard

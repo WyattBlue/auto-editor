@@ -407,7 +407,7 @@ proc addBin(k: var Kdenlive, seqId: string, hasMarkers: bool) =
       "in": zeroTc}))
   k.mlt.add(playlistBin)
 
-proc kdenliveWrite*(output: string, tl: v3) =
+proc kdenliveWrite*(output: string, tl: v3, probes: Probes) =
   let (width, height) = tl.res
   let (num, den) = aspectRatio(width, height)
   var k = Kdenlive(tb: tl.tb, aChannels: tl.a.len, vChannels: tl.v.len,
@@ -440,7 +440,7 @@ proc kdenliveWrite*(output: string, tl: v3) =
       k.uniquePaths.add(p)
   for i, path in k.uniquePaths:
     k.sourceIds[path] = $(4 + i)
-    k.pathDuration[path] = initMediaInfo(path).duration
+    k.pathDuration[path] = probes.probe(path).duration
 
   var warpedClips: seq[int] = @[]
   for i, clip in clips:

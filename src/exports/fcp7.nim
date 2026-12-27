@@ -618,7 +618,7 @@ proc dissolveItem(t: Transition, mediaType: string, timebase: int64,
   else: discard
   result.add effect
 
-proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
+proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) =
   let (width, height) = tl.res
   let (timebase, ntsc) = setTbNtsc(tl.tb)
 
@@ -629,7 +629,7 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3) =
   for ptrSrc in tl.uniqueSources:
     idCounter += 1
     let src = ptrSrc[]
-    let mi = initMediaInfo(src)
+    let mi = probes.probe(src)
     files.urls[mi] = handlePath(src)
     files.ids[mi] = &"file-{idCounter}"
     ptrToMi[ptrSrc] = mi

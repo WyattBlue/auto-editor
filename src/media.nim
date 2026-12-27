@@ -222,6 +222,12 @@ proc forget*(p: Probes, path: string) =
   p.stamps.del path
   p.lengths.del path
 
+proc release*(p: Probes, path: string) =
+  ## Close `path`, keeping what was learned from it.
+  if path in p.cns:
+    p.cns[path].close()
+    p.cns.del path
+
 proc close*(p: Probes) =
   for cn in p.cns.values: cn.close()
   p.cns.clear()

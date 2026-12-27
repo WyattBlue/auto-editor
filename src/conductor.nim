@@ -509,9 +509,12 @@ type BuiltTimeline* = object
   media*: seq[string] ## the inputs read as media, in order; none if the timeline was imported
 
 proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
-    interner: var StringInterner, bar: Bar, probes: Probes = nil): BuiltTimeline =
+    interner: var StringInterner, bar: Bar, probes: Probes = nil,
+    keepOpen = true): BuiltTimeline =
   ## Analyze the inputs and decide every cut without exporting anything.
-  ## Release with `freeActions(args, result.tl)` when done.
+  ## Release with `freeActions(args, result.tl)` when done. `probes` keeps
+  ## what each file was probed for, and the file open too unless `keepOpen`
+  ## is off: one job can have more inputs than a process may hold open.
   var tlV3: v3
   var usePath = ""
   var mi: MediaInfo
@@ -520,7 +523,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
   var markersPlaced = false
   if args.inputs.len == 0 and not stdin.isatty():
     let stdinContent = readAll(stdin)
-    tlV3 = readJson(stdinContent, interner)
+    tlV3 = readJson(stdinContent, interner, probes)
     tlV3.applyArgs(args, audio)
   else:
     if args.inputs.len == 0:
@@ -530,14 +533,14 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
 
     if inputExt in [".v1", ".v2", ".v3", ".json"]:
       let text = (try: readFile(input) except IOError: error "Cannot read: " & input)
-      tlV3 = readJson(text, interner)
+      tlV3 = readJson(text, interner, probes)
       tlV3.applyArgs(args, audio)
     elif inputExt == ".xml":
       tlV3 = fcp7ReadXml(input, interner)
       tlV3.applyArgs(args, audio)
       usePath = input
     elif inputExt == ".edl":
-      tlV3 = edlRead(input, interner, args.timebase)
+      tlV3 = edlRead(input, interner, args.timebase, probes)
       tlV3.applyArgs(args, audio)
       usePath = input
     elif inputExt in [".fcpxml", ".fcpxmld"]:
@@ -563,6 +566,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
           else: (try: av.open(args.inputs[i]) except IOError as e: error e.msg)
         defer:
           if probes == nil: container.close()
+          elif not keepOpen: probes.release(args.inputs[i])
 
         if i == 0 and args.timebase == AVRational(num: 0, den: 0):
           if container.video.len > 0:
@@ -758,7 +762,11 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
   # bar's thread would keep reading it after it's freed.
   defer: bar.destroy()
 
-  let built = buildTimeline(args, audio, interner, bar)
+  # Each file is probed once for the whole job: an exporter gets what the
+  # build or an importer already learned.
+  let probes = newProbes()
+  defer: probes.close()
+  let built = buildTimeline(args, audio, interner, bar, probes, keepOpen = false)
   tlV3 = built.tl
   usePath = built.usePath
   mi = built.mi
@@ -815,30 +823,30 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     exportJsonTl(tlV3, exportKind, output)
     return
   of exPremiere:
-    fcp7WriteXml(tlName, output, false, tlV3)
+    fcp7WriteXml(tlName, output, false, tlV3, probes)
     return
   of exResolveFcp7:
     # Resolve reads only a file's first audio stream from FCP7 XML
     # (sourcetrack/trackindex is not honored across streams), so split
     # multi-track audio into per-stream wavs like the fcpxml resolve export.
     tlV3.setStreamTo0(interner)
-    fcp7WriteXml(tlName, output, true, tlV3)
+    fcp7WriteXml(tlName, output, true, tlV3, probes)
     return
   of exFinalCutPro:
-    fcp11WriteXml(tlName, fcpVersion, output, false, tlV3)
+    fcp11WriteXml(tlName, fcpVersion, output, false, tlV3, probes)
     return
   of exResolve:
     tlV3.setStreamTo0(interner)
-    fcp11WriteXml(tlName, fcpVersion, output, true, tlV3)
+    fcp11WriteXml(tlName, fcpVersion, output, true, tlV3, probes)
     return
   of exShotcut:
     shotcutWriteMlt(output, tlV3)
     return
   of exKdenlive:
-    kdenliveWrite(output, tlV3)
+    kdenliveWrite(output, tlV3, probes)
     return
   of exPremiereOtio:
-    otioWrite(tlName, output, tlV3)
+    otioWrite(tlName, output, tlV3, probes)
     return
   of exEdl:
     edlWrite(tlName, output, tlV3)
@@ -892,7 +900,7 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     if src == nil:
       error "Trying to render an empty timeline"
 
-    let mi = initMediaInfo(cache.getContainer(src).formatContext, src[])
+    let mi = probes.probe(src[])
 
     for clipNum, clip2 in clips2.pairs:
       var myTimeline = toNonLinear2(src, tlV3.tb, mi, @[clip2], tlV3.effects)

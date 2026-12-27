@@ -443,10 +443,13 @@ proc writeSolidPng(path: string, w, h: cint, bg: RGBColor) =
   av_frame_free(addr frame)
   avcodec_free_context(addr ctx)
 
-proc bgClip(mi: MediaInfo, tl: v3, rate: float): JsonNode =
+proc bgClip(path: string, tl: v3, rate: float): JsonNode =
   ## A full-frame background clip referencing the generated `-bg` PNG. No effects
   ## of its own (opacity 100, fit-and-centre at native size = full frame, no
   ## rotation) and no LinkID, so it stays an independent bottom layer.
+  # Written a moment ago at the canvas's size: nothing to probe it for.
+  let mi = MediaInfo(path: path,
+    v: @[VideoStream(width: tl.res[0], height: tl.res[1])])
   %*{
     "OTIO_SCHEMA": "Clip.2",
     "metadata": {"PremierePro_OTIO": {
@@ -506,7 +509,7 @@ proc transitionNode(rate: float, t: Transition, video: bool): JsonNode =
       result["transition_type"] = %"Custom_Transition"
     result["metadata"] = %*{"PremierePro_OTIO": {"MatchName": matchName}}
 
-proc otioWrite*(name, output: string, tl: v3) =
+proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
   let rate = tl.tb.num.float / tl.tb.den.float
   let (width, height) = tl.res
   let nbCh = (if tl.layout != nil: tl.layout.nb_channels.int else: 2)
@@ -515,7 +518,7 @@ proc otioWrite*(name, output: string, tl: v3) =
   # absPath reads the cwd from the OS each call; resolve each file once.
   var urls = initTable[ptr string, string]()
   for ptrSrc in tl.uniqueSources:
-    ptrToMi[ptrSrc] = initMediaInfo(ptrSrc[])
+    ptrToMi[ptrSrc] = probes.probe(ptrSrc[])
     urls[ptrSrc] = ptrToMi[ptrSrc].path.absPath.pathToUri()
 
   let children = newJArray()
@@ -539,7 +542,7 @@ proc otioWrite*(name, output: string, tl: v3) =
       "effects": newJArray(),
       "markers": newJArray(),
       "enabled": true,
-      "children": jarr(bgClip(initMediaInfo(pngPath), tl, rate)),
+      "children": jarr(bgClip(pngPath, tl, rate)),
       "kind": "Video"
     }
 

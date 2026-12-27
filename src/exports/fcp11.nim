@@ -290,7 +290,7 @@ proc addTransition(spine: XmlNode, tl: v3, dissolveId: string,
   spine.add tr
 
 proc fcp11WriteXml*(groupName: string, version: uint8, output: string,
-    resolve: bool, tl: v3) =
+    resolve: bool, tl: v3, probes: Probes) =
   let verStr =
     if version == 11: "1.11"
     elif version == 10: "1.10"
@@ -308,7 +308,7 @@ proc fcp11WriteXml*(groupName: string, version: uint8, output: string,
     for clip in track:
       if clip.src != nil and clip.src notin ptrToIdx:
         ptrToIdx[clip.src] = sources.len
-        sources.add initMediaInfo(clip.src[])
+        sources.add probes.probe(clip.src[])
 
   for i, mi in sources:
     # An asset's duration is that of the source media itself, not the

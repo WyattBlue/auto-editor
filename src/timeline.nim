@@ -918,9 +918,9 @@ func stem(path: string): string =
 
 proc setStreamTo0*(tl: var v3, interner: var StringInterner) =
   var createdDirs = initHashSet[string]()
-  var cache = initTable[string, MediaInfo]()
+  var made = initHashSet[string]()
 
-  proc makeTrack(i: int32, path: string): MediaInfo =
+  proc makeTrack(i: int32, path: string): string =
     let folder: string = path.parentDir / (path.stem & "_tracks")
     if folder notin createdDirs:
       try:
@@ -930,16 +930,13 @@ proc setStreamTo0*(tl: var v3, interner: var StringInterner) =
         createDir(folder)
       createdDirs.incl folder
 
-    let newtrack: string = folder / (path.stem & "_" & $i & ".wav")
-    if newtrack notin cache:
-      transcodeAudio(path, newtrack, i)
-      cache[newtrack] = initMediaInfo(newtrack)
-    return cache[newtrack]
+    result = folder / &"{path.stem}_{i}.wav"
+    if not made.containsOrIncl(result):
+      transcodeAudio(path, result, i)
 
   for layer in tl.a.mitems:
     for clip in layer.mitems:
       if clip.stream > 0:
-        let mi = makeTrack(clip.stream, clip.src[])
-        clip.src = interner.intern(mi.path)
+        clip.src = interner.intern(makeTrack(clip.stream, clip.src[]))
         clip.stream = 0
   tl.updateNumberOfSrc()
