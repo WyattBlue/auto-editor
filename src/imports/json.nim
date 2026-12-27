@@ -13,9 +13,9 @@ proc addEffect(list: var seq[Action], val: string) {.raises: [AutoEditorError].}
     if val.startsWith(field): isColor = true
   try:
     if isColor:
-      for part in val.split(','): list.addFusing parseAction(part)
+      for part in val.split(','): list.addSimplifying parseAction(part)
     else:
-      list.addFusing parseAction(val)
+      list.addSimplifying parseAction(val)
   except ActionParseError as e: error e.msg
 
 type EffectMemo = Table[seq[string], uint32]
