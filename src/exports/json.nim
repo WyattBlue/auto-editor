@@ -136,10 +136,12 @@ proc exportJsonTl*(tlV3: v3, `export`: ExportKind, output: string) =
     if not tlV3.isLinear:
       error "No chunks available for export"
 
+    # An audio-only input given a picture layer has a canvas with no source
+    # under it: the audio is then what the timeline is of.
     var source: string = ""
-    if tlV3.hasBaseVideo:
+    if tlV3.hasBaseVideo and tlV3.v[0][0].src != nil:
       source = tlV3.v[0][0].src[]
-    elif tlV3.hasBaseAudio:
+    elif tlV3.hasBaseAudio and tlV3.a[0][0].src != nil:
       source = tlV3.a[0][0].src[]
 
     let clips2 = tlV3.clips2
