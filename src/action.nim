@@ -177,7 +177,7 @@ type
     akNumber, # a decimal number
     akInteger, # a whole number
     akColor, # a color name, #rgb, #rrggbb, #rrggbbaa, or yuv#YYUUVV where taken
-    akChoice, # one of a set of names
+    akChoice, # one of `choices`
     akPath, # a file or folder
     akText, # free text
     akKeyframes, # a number or a ramp `a..b..c`, each optionally `@time`
@@ -185,11 +185,16 @@ type
     akDuration, # a time: a frame count, or with a unit like `2sec`
     akPoints # x/y pairs, `x1/y1/x2/y2/...`
   ArgDef* = object
-    ## One argument of an action.
+    ## One argument of an action. Positional arguments come in order;
+    ## `keyword` ones are written `name=value`, anywhere after them.
+    ## `optional`, `keyword` and `choices` are read by the desktop app alone.
     name*: string
     kind*: ArgKind
     range*: Option[RangeDoc] # every value, for keyframes; parseAction rejects others
+    optional*: bool
     default*: string # as written, when leaving it out means a value
+    keyword*: bool
+    choices*: seq[string]
     unit*: string
   ActionDef* = object
     ## An action: its name, what it applies to, its arguments, and its help.
@@ -236,53 +241,59 @@ const
   i32Hi = float(high(int32))
 
 func arg(name: string, kind: ArgKind, lo, hi: float, loIncl, hiIncl: bool,
-    default: string, unit = ""): ArgDef =
-  result = ArgDef(name: name, kind: kind, default: default, unit: unit)
+    default: string, optional, keyword: bool, choices: seq[string] = @[],
+    unit = ""): ArgDef =
+  result = ArgDef(name: name, kind: kind, optional: optional or default != "",
+    default: default, keyword: keyword, choices: choices, unit: unit)
   if lo == lo: # NaN, the wrappers' default, means no range
     result.range = rng(lo, hi, loIncl, hiIncl)
 
 func numArg(name: string, lo = NaN, hi = NaN, loIncl = true, hiIncl = true,
-    default = "", unit = ""): ArgDef =
-  arg(name, akNumber, lo, hi, loIncl, hiIncl, default, unit = unit)
+    default = "", optional = false, keyword = false, unit = ""): ArgDef =
+  arg(name, akNumber, lo, hi, loIncl, hiIncl, default, optional, keyword, unit = unit)
 
-func intArg(name: string, lo = NaN, hi = NaN, default = "", unit = ""): ArgDef =
-  arg(name, akInteger, lo, hi, true, true, default, unit = unit)
+func intArg(name: string, lo = NaN, hi = NaN, default = "", optional = false,
+    keyword = false, unit = ""): ArgDef =
+  arg(name, akInteger, lo, hi, true, true, default, optional, keyword, unit = unit)
 
 func kfArg(name: string, lo = NaN, hi = NaN, loIncl = true, hiIncl = true,
-    default = "", unit = ""): ArgDef =
-  arg(name, akKeyframes, lo, hi, loIncl, hiIncl, default, unit = unit)
+    default = "", optional = false, unit = ""): ArgDef =
+  arg(name, akKeyframes, lo, hi, loIncl, hiIncl, default, optional, false, unit = unit)
 
-func colorArg(name: string): ArgDef =
-  arg(name, akColor, NaN, NaN, true, true, "")
+func colorArg(name: string, optional = false, keyword = false): ArgDef =
+  arg(name, akColor, NaN, NaN, true, true, "", optional, keyword)
 
-func choiceArg(name: string, default = ""): ArgDef =
-  arg(name, akChoice, NaN, NaN, true, true, default)
+func choiceArg(name: string, choices: openArray[string], default = "",
+    optional = false, keyword = false): ArgDef =
+  arg(name, akChoice, NaN, NaN, true, true, default, optional, keyword, @choices)
 
-func pathArg(name: string): ArgDef =
-  arg(name, akPath, NaN, NaN, true, true, "")
+func pathArg(name: string, optional = false, keyword = false): ArgDef =
+  arg(name, akPath, NaN, NaN, true, true, "", optional, keyword)
 
 func flagArg(name: string): ArgDef =
-  arg(name, akFlag, NaN, NaN, true, true, "")
+  arg(name, akFlag, NaN, NaN, true, true, "", true, true)
 
-func shapeArgs(): seq[ArgDef] =
-  @[intArg("x", i32Lo, i32Hi, unit = "px"),
-    intArg("y", i32Lo, i32Hi, unit = "px"),
-    intArg("w", 1, i32Hi, unit = "px"),
-    intArg("h", 1, i32Hi, unit = "px"),
+func shapeArgs(optional: bool): seq[ArgDef] =
+  @[intArg("x", i32Lo, i32Hi, optional = optional, unit = "px"),
+    intArg("y", i32Lo, i32Hi, optional = optional, unit = "px"),
+    intArg("w", 1, i32Hi, optional = optional, unit = "px"),
+    intArg("h", 1, i32Hi, optional = optional, unit = "px"),
     intArg("radius", -1, i32Hi, default = "0", unit = "px"),
     intArg("feather", 0, 255, default = "0", unit = "px"),
     flagArg("invert"),
-    arg("poly", akPoints, i32Lo, i32Hi, loIncl = true, hiIncl = true, default = "")]
+    arg("poly", akPoints, i32Lo, i32Hi, loIncl = true, hiIncl = true, default = "",
+      optional = true, keyword = true)]
 
 func subsArgs(size: string): seq[ArgDef] =
-  @[pathArg("font"),
-    numArg("size", 0, 100, loIncl = false, default = size, unit = "%"),
-    colorArg("color"),
-    colorArg("outline"),
-    colorArg("bg"),
-    choiceArg("align"),
-    arg("face", akText, NaN, NaN, true, true, ""),
-    numArg("weight", 100, 1000)]
+  @[pathArg("font", optional = true, keyword = true),
+    numArg("size", 0, 100, loIncl = false, default = size, optional = true,
+      keyword = true, unit = "%"),
+    colorArg("color", optional = true, keyword = true),
+    colorArg("outline", optional = true, keyword = true),
+    colorArg("bg", optional = true, keyword = true),
+    choiceArg("align", alignNames, optional = true, keyword = true),
+    arg("face", akText, NaN, NaN, true, true, "", optional = true, keyword = true),
+    numArg("weight", 100, 1000, optional = true, keyword = true)]
 
 func `$`*(r: RangeDoc): string =
   ## e.g. "(0.0, 99999.0)", "each [-1.0, 1.0]"
@@ -309,8 +320,8 @@ const actionDefs*: seq[ActionDef] = @[
     args: @[kfArg("v", 0.2, 100)],
     help: "Change the playback speed by resampling, so pitch shifts along with it, like analog tape or vinyl. 1.0 = unchanged, 2.0 = twice as fast and an octave higher. Ramps like `speed`'s, e.g. `varispeed:1..4`."),
   ActionDef(name: "ease", flags: {afAudio, afVideo}, argSpec: "curve[:duration]",
-    args: @[choiceArg("curve"), arg("duration", akDuration, 0, Inf,
-      loIncl = true, hiIncl = false, default = "")],
+    args: @[choiceArg("curve", easeNames), arg("duration", akDuration, 0, Inf,
+      loIncl = true, hiIncl = false, default = "", optional = true, keyword = false)],
     help: """
 Set the easing for the animated actions that follow it (until another `ease` overrides it); equivalent to adding `:ease=curve` to each. `curve` is one of `linear`, `in`, `out`, or `inout`.
 The optional `duration` (e.g. `2sec` or a bare frame count) is how long the animation takes before holding at its end value; omitted, it spans the whole section. Example: `ease:inout,zoom:1..2`.
@@ -345,7 +356,7 @@ Positional args: `amount` is the maximum attenuation (0.0 = none, 1.0 = duck to 
     args: @[numArg("semitones", -24, 24, unit = "semitones")],
     help: "Shift the pitch of the section without changing its speed. `12` is one octave up, `-12` one octave down, `0` leaves it unchanged, and fractional values work (`pitch:0.5` is a quarter tone). Implemented by resampling and then time-stretching back with ffmpeg's `asetrate` and `atempo` filters, so large shifts pick up the usual time-stretch artifacts. To change speed and pitch together, use `varispeed` instead."),
   ActionDef(name: "tone", flags: {afAudio, afGenerator}, argSpec: "midi-note[:waveform]", range: rng(0.0, 127.0),
-    args: @[intArg("note", 0, 127), choiceArg("waveform", default = "sine")],
+    args: @[intArg("note", 0, 127), choiceArg("waveform", waveformNames, default = "sine")],
     help: "Synthesize a wave at a MIDI note's pitch, as a generator: it stands in for a file in `add:`, adding its own audio layer rather than altering existing audio. `69` is A4 (440 Hz), `60` middle C; each step is a semitone. `waveform` is `sine` (default), `saw`, `square`, or `triangle`; the harmonic-rich ones are band-limited, so they stay clean instead of aliasing at high notes. It has no envelope of its own — chain the animatable `volume` action for fades and decays, e.g. `add:tone:60,volume:1..0:ease=out`. Stack several `add:tone` layers for a chord; the mix sums them. `speed`/`varispeed` only stretch the tone, they do not change its pitch — change the note instead. Examples: `add:tone:69`, `add:tone:36:saw`, `add:tone:48:square,volume:0.4`."),
   ActionDef(name: "convolve", flags: {afAudio}, argSpec: "path",
     args: @[pathArg("path")],
@@ -388,19 +399,19 @@ IRs are resampled to the audio's rate and used at their own level, so a normaliz
     args: @[numArg("deg", unit = "degrees")],
     help: "Rotate the picture clockwise about its center by a fixed `deg` angle, expanding the frame so nothing is clipped and filling the exposed corners with the background color. Good for aspect flips, e.g. `rotate:90`. For a continuous spin, use `spin` instead."),
   ActionDef(name: "scale", flags: {afVideo}, argSpec: "v|w:h", range: rng(0.0, 100.0, loIncl = false),
-    args: @[numArg("w", 0, 100, loIncl = false), numArg("h", 0, 100, loIncl = false)],
+    args: @[numArg("w", 0, 100, loIncl = false), numArg("h", 0, 100, loIncl = false, optional = true)],
     help: "Scale the picture about its center, by `v` both ways or by `w` across and `h` down, e.g. `scale:0.8` or `scale:0.4:1`. On the base (bottom) track what grows past the edge is cut off and what shrinks away shows the background, like `zoom`; an overlay grows or shrinks about the center of where it's placed. Combines with `turn`."),
   ActionDef(name: "turn", flags: {afVideo}, argSpec: "deg",
     args: @[numArg("deg", unit = "degrees")],
     help: "Turn the picture clockwise by `deg` about its center without growing the frame, e.g. `turn:15`. On the base (bottom) track the corners are cut off and the uncovered area shows the background; an overlay turns about the center of where it's placed, its uncovered area transparent. For a turn that grows the frame to fit, use `rotate`; to keep turning, use `spin`."),
   ActionDef(name: "burn", flags: {afVideo, afGenerator},
     argSpec: "[file][:font=f][:size=pct][:color=c][:outline=c][:bg=c][:align=a][:face=f][:weight=w]",
-    args: @[pathArg("file")] & subsArgs(""),
+    args: @[pathArg("file", optional = true)] & subsArgs(""),
     help: "Draw a subtitle file with libass: an .srt or .ass, or a file's first text subtitle stream, timed from the start of the layer or section it draws on and styled as it says. Without a file it draws the subtitles of the media under it, timed by that media's own clock so they stay on their words through cuts and speed changes: its first text subtitle stream, else the .srt or .ass beside it with its name, e.g. `--when-active burn:size=6`. As a generator it takes a file's place in `add:`, the subtitles on their own overlay layer, e.g. `add:burn:talk.srt`; as an action it draws over a section's picture. Each override replaces that part of every subtitle's style: `font` is a font file (.ttf, .otf, or .ttc) to draw with, `size` the text's height as a percent of the frame's, `color` the text's color, `outline` its outline's, `bg` a box behind each subtitle, and `align` where they sit (as `text` takes it). A font file can hold several faces: `weight` draws with the one of that weight, 400 regular and 700 bold, e.g. `font=Futura.ttc:weight=700`, and `face` names one outright, by its style (`face=Condensed ExtraBold`), its full name, or its index in the file from 0. Colors are names, `#rgb`, `#rrggbb`, or `#rrggbbaa` with transparency. E.g. `add:burn:talk.srt:size=6:color=yellow:bg=#00000099`. Paths can't contain a comma."),
   ActionDef(name: "text", flags: {afVideo, afGenerator},
     argSpec: "text[:font=f][:size=pct][:color=c][:outline=c][:bg=c][:align=a][:face=f][:weight=w][:vertical][:ass]",
     args: @[arg("text", akText, NaN, NaN, loIncl = true, hiIncl = true,
-      default = "")] & subsArgs("8") &
+      default = "", optional = false, keyword = false)] & subsArgs("8") &
       @[flagArg("vertical"), flagArg("ass")],
     help: "Write a line of text with libass, white with a black outline in the frame's center unless told otherwise. As a generator it takes a file's place in `add:`, the text on its own overlay layer, e.g. `add:text:Chapter 1`; as an action it writes over a section's picture. In the text, `\\n` starts a new line, and a backslash before a comma, colon, or backslash keeps it from ending the text or the action: `text:Hello\\, world`. The overrides are `burn`'s, with `size` defaulting to 8, and `align` places the text: `center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, or `bottom-right`. Append `:vertical` for tategaki-style vertical layout: each line's characters stack top to bottom, upright, and lines run right to left (so the first `\\n`-separated line sits rightmost); `align` still places the whole block. Append `:ass` to write the text as ASS event text: override blocks like `{\\b1}` and escapes like `\\N` and `\\h` reach libass as written, so part of a text can be bold, italic, or another color. In an action, each of those backslashes doubles: `text:plain {\\\\b1}bold{\\\\b0}:ass`. Without `:ass`, braces and backslashes show as they are. To put it anywhere, chain `pos` onto its layer, e.g. `add:text:Hi:size=12,pos:0:-300`."),
   ActionDef(name: "spin", flags: {afVideo}, argSpec: "deg/rate",
@@ -434,13 +445,13 @@ Positional args: `k1` is the quadratic correction factor and `k2` the double-qua
   ActionDef(name: "aberration", flags: {afVideo}, argSpec: "[h[:v[:edge]]]", range: rng(-127.0, 127.0, each = true),
     args: @[intArg("h", -127, 127, default = "5", unit = "px"),
       intArg("v", -127, 127, default = "0", unit = "px"),
-      choiceArg("edge", default = "smear"),
-      intArg("rh", -127, 127, default = "0", unit = "px"),
-      intArg("rv", -127, 127, default = "0", unit = "px"),
-      intArg("gh", -127, 127, default = "0", unit = "px"),
-      intArg("gv", -127, 127, default = "0", unit = "px"),
-      intArg("bh", -127, 127, default = "0", unit = "px"),
-      intArg("bv", -127, 127, default = "0", unit = "px")],
+      choiceArg("edge", ["smear", "wrap"], default = "smear"),
+      intArg("rh", -127, 127, default = "0", keyword = true, unit = "px"),
+      intArg("rv", -127, 127, default = "0", keyword = true, unit = "px"),
+      intArg("gh", -127, 127, default = "0", keyword = true, unit = "px"),
+      intArg("gv", -127, 127, default = "0", keyword = true, unit = "px"),
+      intArg("bh", -127, 127, default = "0", keyword = true, unit = "px"),
+      intArg("bv", -127, 127, default = "0", keyword = true, unit = "px")],
     help: """
 Fake chromatic aberration by shifting the color channels apart, leaving red/cyan fringing for a cheap-lens or glitch look. Implemented via ffmpeg's `rgbashift` filter.
 Simple form `aberration[:h[:v[:edge]]]`: split red and blue symmetrically by `h` pixels horizontally (default 5) and `v` pixels vertically (default 0), with green left in place. `edge` is `smear` (extend the border pixel, the default) or `wrap` (wrap around to the far side).
@@ -449,24 +460,24 @@ Per-channel form: pass `key=value` pairs drawn from `rh`, `rv`, `gh`, `gv`, `bh`
     help: "Loop the clip's source back to its start when it runs out of frames, instead of ending. Useful for overlays whose source (e.g. a short gif) is shorter than the section it covers, e.g. `add:logo.gif,loop`."),
   ActionDef(name: "mask", flags: {afVideo},
     argSpec: "x:y:w:h[:radius][:feather][:invert] | poly=x1/y1/x2/y2/...[:feather=N][:invert]",
-    args: shapeArgs(),
+    args: shapeArgs(false),
     help: """
 Cut the picture to a rounded-rectangle, ellipse, or arbitrary polygon, making everything outside the shape transparent. `x`/`y` are the top-left corner and `w`/`h` the size in pixels. `radius` is the corner radius in pixels: `0` (the default) is a sharp rectangle, a positive value rounds the corners, and `-1` is a true ellipse (the `w`x`h` box's inscribed oval). The optional `feather` softens the edge by that many pixels (0 = hard, the default); append `:invert` to hide the inside instead. Every field also takes a keyword form (`x=`, `y=`, `w=`, `h=`, `radius=`/`r=`, `feather=`), so positional and keyword args can be mixed.
 The `poly=` form cuts to an arbitrary closed polygon instead: `x1/y1/x2/y2/...` is at least 3 points (canvas pixels, up to a few hundred, enough for a GUI to flatten Bezier curves into), filled with the nonzero winding rule, closing back to the first point. It takes `feather=` (keyword only here) and `:invert` same as above. Example: `mask:poly=960/200/1100/500/1300/520/1150/700/960/900/770/700/620/520/820/500`.
 On the base (bottom) track there is nothing to reveal, so the masked-out area is filled with the timeline background (`-bg`) instead; on an overlay it reveals the track below. Good for circular/rounded picture-in-picture, vignettes, crop-to-shape, and star/sign/custom cutouts. Example: `add:cam.mp4,pos:900:540:0.3,mask:640:360:300:300:-1:40`."""),
   ActionDef(name: "confine", flags: {afVideo},
     argSpec: "[x:y:w:h[:radius][:feather][:invert] | poly=x1/y1/x2/y2/...[:feather=N][:invert]]",
-    args: shapeArgs(),
+    args: shapeArgs(true),
     help: "Restrict the adjustment effects that follow it (`blur`, `brightness`, `brighthue`, `contrast`, `saturation`, `invert`, `erosion`, `aberration`, `pixelate`) to a rounded-rectangle, ellipse, or arbitrary polygon region (`mask`'s geometry, including its `poly=` form), leaving the rest of the picture untouched. Stays in effect until the next `confine` changes the region; a bare `confine` with no arguments resets to the full frame. Geometry effects (zoom, rotate, pos, ...) are unaffected. Example: `confine:400:300:200:80,blur:30` blurs only the box, e.g. to censor a face or plate."),
   ActionDef(name: "pixelate", flags: {afVideo, afAnimatable}, argSpec: "[w[..w...][:h[..h...]]]", range: rng(1.0, 1024.0, each = true),
     args: @[kfArg("w", 1, 1024, default = "16", unit = "px"),
-      kfArg("h", 1, 1024, unit = "px")],
+      kfArg("h", 1, 1024, optional = true, unit = "px")],
     help: "Pixelate the picture into a coarse mosaic of blocks, the classic censoring look. With no argument, uses 16px blocks; `pixelate:n` sets square n×n blocks and `pixelate:w:h` rectangular ones (px). Pair it with `confine` to censor just a face or plate, e.g. `confine:400:300:200:80,pixelate:24`. Implemented via ffmpeg's `pixelize` filter. Animatable: `w` and `h` each accept a keyframe ramp `a..b..c` of whole pixel sizes interpolated across the section, optionally eased with `:ease=`, e.g. `pixelate:1..48:ease=in` dissolves the picture into ever-coarser blocks."),
   ActionDef(name: "confetti", flags: {afVideo, afGenerator}, argSpec: "[count[:gravity][:scheme][:origin][:seed=N][:no-shimmer]]",
     args: @[intArg("count", 1, 400, default = "200"), numArg("gravity", 0, 20, default = "1.4"),
-      choiceArg("scheme", default = "party"),
-      choiceArg("origin", default = "sides"),
-      intArg("seed", 0, 65535, default = "0"), flagArg("no-shimmer")],
+      choiceArg("scheme", confettiSchemeNames, default = "party"),
+      choiceArg("origin", confettiOriginNames, default = "sides"),
+      intArg("seed", 0, 65535, default = "0", keyword = true), flagArg("no-shimmer")],
     help: """
 Throw colorful confetti over the picture. The whole charge fires in one burst when the section starts, like a party popper, and is not replenished as the pieces fall out of frame, so put the action on a short section where you want the pop. Each piece is a small four-sided chip that arcs over and flutters down, spinning and tumbling in 3D.
 Every argument is optional and they may be given in any order, so `confetti:neon:top` and `confetti:top:neon` are the same; bare numbers fill `count` first, then `gravity`.
