@@ -120,12 +120,6 @@ func get(im: Img, x, y: int): C {.inline.} =
   let i = (y * im.w + x) * 3
   (im.px[i].float32, im.px[i + 1].float32, im.px[i + 2].float32)
 
-proc put(im: var Img, x, y: int, c: C) {.inline.} =
-  let i = (y * im.w + x) * 3
-  im.px[i] = uint8(clamp(c.r + 0.5'f32, 0, 255))
-  im.px[i + 1] = uint8(clamp(c.g + 0.5'f32, 0, 255))
-  im.px[i + 2] = uint8(clamp(c.b + 0.5'f32, 0, 255))
-
 func sample(im: Img, x, y: float32, wrap = false): C {.inline.} =
   ## Bilinear, at pixel coordinates (centers on .5); edges extend, or the
   ## picture repeats across with `wrap`.
@@ -256,7 +250,7 @@ proc mixImg(a, b: Img, t: float32): Img =
   let pb = cast[ptr UncheckedArray[uint8]](b.px[0].addr)
   let pd = cast[ptr UncheckedArray[uint8]](result.px[0].addr)
   let rowBytes = a.w * 3
-  # Byte by byte, as `mix` and `put` do per channel, in a flat loop the
+  # Byte by byte, as `mix` and `eachPixel` do per channel, in a flat loop the
   # compiler can vectorize.
   eachRows(a.h, proc (y0, y1: int) {.closure, gcsafe.} =
     # Locals, since a byte store could alias the captures and force each to
@@ -333,7 +327,8 @@ proc boxBlur(im: Img, rx, ry: int): Img =
 
 proc halve(im: Img): Img =
   ## Each pixel the average of a 2x2 block. The sum of four bytes times 0.25
-  ## is exact in float32, so rounding it as `put` does is `(sum + 2) shr 2`.
+  ## is exact in float32, so rounding it as `eachPixel` does is
+  ## `(sum + 2) shr 2`.
   let (w, h) = (max(1, im.w div 2), max(1, im.h div 2))
   if im.w < 2 or im.h < 2:
     # The closure would copy the frame it captures; it ends before `im` does.
@@ -367,7 +362,7 @@ proc grow(im: Img, w, h: int): Img =
   if w == 2 * im.w and h == 2 * im.h:
     # Doubling samples at quarter positions, where bilinear weights are
     # 1/4 and 3/4 and every step is exact in float32, so the same bytes come
-    # from whole numbers: sixteenths, rounded as `put` does.
+    # from whole numbers: sixteenths, rounded as `eachPixel` does.
     result = newImgUninit(w, h)
     let (sp, dp, sw) = (im.pixels, result.pixels, im.w * 3)
     var cols = newSeq[tuple[a, b, wa, wb: int]](w)
@@ -845,7 +840,8 @@ proc render*(kind: TransitionKind, a, b, under: Img, p: float32, frame,
         taps[x] = ((if col.fromB: pb else: pa), col.x0 * 3, col.x1 * 3, col.tx)
       result = newImgUninit(w, h)
       let dp = result.pixels
-      # Straight from the bytes, with `mix` and `put`'s steps in their order.
+      # Straight from the bytes, with `mix` and `eachPixel`'s steps in their
+      # order.
       eachRows(h, proc (y0, y1: int) {.closure, gcsafe.} =
         let (dp, w) = (dp, w)
         let tp = cast[ptr UncheckedArray[Tap]](taps[0].addr)
