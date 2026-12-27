@@ -102,8 +102,16 @@ iterator blackness*(processor: var VideoProcessor, pixelBlack: float32): Unorm16
       let lim = uint8(limit)
       for y in 0 ..< h:
         let rowOff = y * stride
-        for x in 0 ..< w:
-          blackCount += int(data[rowOff + x] <= lim)
+        # Counting in a byte lets the compiler add 16 pixels at a time, where an
+        # int would have it widen each one. A byte holds at most 255.
+        var x = 0
+        while x < w:
+          let stop = min(x + 255, w)
+          var dark = 0'u8
+          while x < stop:
+            dark += uint8(data[rowOff + x] <= lim)
+            inc x
+          blackCount += dark.int
 
     let value = toUnorm16(float32(blackCount) / float32(w * h))
     for i in 0 ..< index - prevIndex:
