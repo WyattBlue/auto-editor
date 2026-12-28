@@ -641,6 +641,8 @@ judge making cuts.
       audio.normalize = parseNorm(key)
     of coAudioBitrate:
       audio.bitrate = parseBitrate(key)
+      if audio.bitrate < 1000 and audio.bitrate != 0:
+        error &"{expectingKey} must be at least 1000 bits per second"
     of coProgress:
       try:
         args.progress = parseEnum[BarType](key)
