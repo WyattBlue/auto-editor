@@ -157,6 +157,21 @@ proc fillLeadingDts*(packets: openArray[ptr AVPacket], nextDts, frameDuration: i
   for i, p in packets:
     p.dts = last - (packets.len - i).int64 * frameDuration
 
+proc keyDtsLead(input: InputContainer, stream: ptr AVStream,
+    frameTb: AVRational): int64 =
+  ## How many frames the first keyframe's DTS is ahead of its PTS: the lead
+  ## every copied GOP starts with. `video_delay` can be less: OBS writes two
+  ## frames of lead on a stream that reorders by one.
+  input.seek(input.startPts(stream), stream = stream)
+  while av_read_frame(input.formatContext, input.packet) >= 0:
+    let packet = input.packet
+    let found = packet.stream_index == stream.index and
+      (packet.flags and AV_PKT_FLAG_KEY) != 0
+    if found and packet.pts != AV_NOPTS_VALUE and packet.dts != AV_NOPTS_VALUE:
+      result = av_rescale_q(packet.pts - packet.dts, stream.time_base, frameTb)
+    av_packet_unref(packet)
+    if found: break
+
 proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
     codecId: AVCodecID):
     tuple[keyframes: seq[int64], sourceEnd: int64, steady: bool] =
@@ -426,7 +441,8 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     sourceRecord.setLen(outputStream.codecpar.extradata_size)
     copyMem(addr sourceRecord[0], outputStream.codecpar.extradata,
       sourceRecord.len)
-  let sourceDelay = max(sourceStream.codecpar.video_delay, 0).int64
+  let sourceDelay = max(max(sourceStream.codecpar.video_delay, 0).int64,
+    keyDtsLead(templateInput, sourceStream, av_inv_q(tl.tb)))
   templateInput.close()
 
   # A transition's frames come from the timeline's renderer, which only
@@ -533,7 +549,10 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         # decode delay between DTS and PTS, as one with B-frames does.
         outPacket.dts = outPacket.pts - sourceDelay
       elif reuse:
-        outPacket.dts = spans[runFirst[recvRun]].outStart - reorderFrames + k
+        # No later than a copied GOP's would be, or the last ones of a run
+        # collide with the first of the GOP copied after it.
+        outPacket.dts = spans[runFirst[recvRun]].outStart -
+          max(reorderFrames, sourceDelay) + k
       outPacket.stream_index = outputStream.index
       if isNal:
         outPacket.normalizeLengthPrefixed(

@@ -26,6 +26,7 @@
  - The `v1` and `v2` exports no longer crash on an audio-only input with an added picture layer.
  - `whisper` on an x86-64 CPU without AVX2 gives an error instead of dying with "Illegal instruction".
  - A `:mic` recording that fails to transcode is kept, and the error says where. Recording to `aac` on Linux no longer fails with "Unsupported channel layout".
+ - A partial-lossless render of some OBS recordings no longer fails with "Could not write packet: Invalid argument" (#1299).
 
 ## Misc.
  - The MP3 encoder is now flame.
