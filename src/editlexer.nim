@@ -172,11 +172,6 @@ proc expr(self: var Parser): Expr {.raises: [ValueError].}
 
 
 proc list(self: var Parser): Expr {.raises: [ValueError].} =
-  # Each nesting level recurses; unbounded input would overflow the stack.
-  if self.depth >= 256:
-    raise newException(ValueError, "Expression nested too deeply")
-  inc self.depth
-  defer: dec self.depth
   let startPos = self.currentToken.`from`
   self.eat()
 
@@ -194,6 +189,12 @@ proc list(self: var Parser): Expr {.raises: [ValueError].} =
   return Expr(kind: ExprList, elements: elements, `from`: startPos, to: endPos)
 
 proc expr(self: var Parser): Expr {.raises: [ValueError].} =
+  # Each nesting level recurses, by a list or a keyword's value; unbounded
+  # input would overflow the stack.
+  if self.depth >= 256:
+    raise newException(ValueError, "Expression nested too deeply")
+  inc self.depth
+  defer: dec self.depth
   let token = self.currentToken
   case token.kind:
   of Lparen:
