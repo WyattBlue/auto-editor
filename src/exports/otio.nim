@@ -532,6 +532,9 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
       tl.bg != RGBColor(red: 0, green: 0, blue: 0):
     let (dir, nm, _) = splitFile(output)
     let pngPath = dir / (nm & "-bg.png")
+    for src in tl.uniqueSources:
+      if isSameFile(src[], pngPath):
+        error "The background image would overwrite an input: " & pngPath
     writeSolidPng(pngPath, tl.res[0], tl.res[1], tl.bg.toRgb)
     videoTrackNum += 1
     children.add %*{

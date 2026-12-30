@@ -1,5 +1,6 @@
 import std/strutils
 from std/uri import decodeUrl
+from std/os import fileExists, sameFile
 when defined(windows):
   from std/os import splitFile
 
@@ -43,6 +44,11 @@ func uriToPath*(uri: string): string {.raises: [].} =
   else:
     return uri
   return decodeUrl(path, decodePlus = false)
+
+proc isSameFile*(a, b: string): bool {.raises: [].} =
+  ## Whether both paths name one existing file, however each is spelled.
+  fileExists(a) and fileExists(b) and
+    (try: sameFile(a, b) except OSError: false)
 
 when defined(posix):
   from std/posix import Stat, stat, S_ISREG, S_ISDIR, S_ISFIFO, S_ISSOCK

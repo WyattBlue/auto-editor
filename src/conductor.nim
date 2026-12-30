@@ -796,12 +796,12 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     (output, formatName) = (plan.path, plan.formatName)
 
   # Writing over a file while it's still being read loses it.
-  if output != "-" and fileExists(output):
-    var inputs = args.inputs
-    for src in tlV3.uniqueSources: inputs.add src[]
-    for input in inputs:
-      if fileExists(input) and (try: sameFile(input, output) except OSError: false):
-        error &"The output would overwrite an input: {output}"
+  var inputs = args.inputs
+  for src in tlV3.uniqueSources: inputs.add src[]
+  proc overInput(path: string): bool =
+    inputs.anyIt(isSameFile(it, path))
+  if output != "-" and overInput(output):
+    error &"The output would overwrite an input: {output}"
 
   # Timeline/project exports that draw from more than one source remain a paid
   # feature. Rendered media is handled in makeMedia, where an unlicensed render
@@ -904,11 +904,18 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
 
     let mi = probes.probe(src[])
 
+    # Every name is checked before any clip is written: an input replaced
+    # midway would leave the sequence half made.
+    var clipPaths: seq[string]
+    for clipNum in 0 ..< clips2.len:
+      clipPaths.add appendFilename(output, &"-{clipNum}")
+      if overInput(clipPaths[^1]):
+        error &"The output would overwrite an input: {clipPaths[^1]}"
+
     for clipNum, clip2 in clips2.pairs:
       var myTimeline = toNonLinear2(src, tlV3.tb, mi, @[clip2], tlV3.effects)
       applyArgs(myTimeline, args, audio)
-      makeMedia(args, video, audio, myTimeline, appendFilename(output, &"-{clipNum}"), rule,
-        bar, cache)
+      makeMedia(args, video, audio, myTimeline, clipPaths[clipNum], rule, bar, cache)
   else:
     makeMedia(args, video, audio, tlV3, output, rule, bar, cache)
 
@@ -950,8 +957,13 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
               altered =
                 if args.inputs.len == 1: (outDir / outName) & subName[inputName.len .. ^1] & subExt
                 else: (outDir / subName) & "_ALTERED" & subExt
-              if altered == sibling:
+              # Named after the output, it can land on the source's own
+              # sidecar, or on another one (`-o video.fr.mp4` beside
+              # video.srt and video.fr.srt).
+              if siblings.anyIt(isSameFile(it, altered)):
                 altered = (subDir / subName) & "_ALTERED" & subExt
+            if overInput(altered):
+              error &"The subtitle would overwrite an input: {altered}"
             makeAlteredSubtitle(sibling, altered, inputLayer, tlV3.effects, tlV3.tb)
 
   bar.destroy()
