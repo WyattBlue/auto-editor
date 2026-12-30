@@ -1,7 +1,7 @@
 import std/[options, strformat, strutils]
 import ../[av, cache, cli, editparse, ffmpeg, log]
 import ../analyze/[audio, blackdetect, motion, subtitle]
-import ../lib/[audioutil, dnorm16, numparse, tinyre]
+import ../lib/[audioutil, dnorm16, numparse, tinyre, wordre]
 import ../util/rational
 import ./help
 
@@ -247,10 +247,7 @@ proc main*(strArgs: seq[string]) =
     if container.subtitle.len == 0:
       error "No Subtitle stream"
 
-    # subtitle/regex match utf8; ignoreCase already carries word's default.
-    var flags: set[ReFlag]
-    if parsedMethod.kind != ekWord:
-      flags.incl reUtf8
+    var flags = {reUtf8}
     if parsedMethod.ignoreCase:
       flags.incl reIgnoreCase
 
@@ -258,7 +255,7 @@ proc main*(strArgs: seq[string]) =
     try:
       regPattern =
         if parsedMethod.kind == ekWord:
-          re("\\b" & escapeRe(parsedMethod.pattern) & "\\b", flags)
+          wordRe(parsedMethod.pattern, parsedMethod.ignoreCase)
         else:
           re(parsedMethod.pattern, flags)
     except ValueError:
