@@ -132,8 +132,8 @@ proc toInt16(frame: ptr AVFrame, srcStart, count: int, dst: var seq[int16],
     let dp = cast[ptr UncheckedArray[int16]](addr dst[dstStart * dstChannels])
     for ch in 0 ..< min(frameChannels, dstChannels):
       let plane = (if planar: ch else: 0)
-      if frame.data[plane] != nil:
-        let src = frame.planeAs(plane, T)
+      let src = frame.planeAs(plane, T)
+      if src != nil:
         let (first, step) =
           if planar: (srcStart, 1)
           else: (srcStart * frameChannels + ch, frameChannels)
@@ -621,7 +621,7 @@ proc runFilterChain(data: seq[int16], acts: seq[Action], sourceSr: cint,
         if av_frame_get_buffer(blk, 0) < 0:
           error "Could not allocate input audio frame buffer"
         for ch in 0 ..< channels:
-          copyMem(blk.data[ch], addr inputFrame.planeAs(ch, int16)[lo],
+          copyMem(blk.planeAs(ch, int16), addr inputFrame.planeAs(ch, int16)[lo],
             n * sizeof(int16))
         let ret = av_buffersrc_write_frame(bufferSrc, blk)
         av_frame_free(addr blk)

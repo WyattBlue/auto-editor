@@ -955,8 +955,10 @@ proc sws_scale_frame*(c: ptr SwsContext, dst, src: ptr AVFrame): cint {.importc,
     header: "<libswscale/swscale.h>".}
 
 template planeAs*(frame: ptr AVFrame, plane: int, T: typedesc): ptr UncheckedArray[T] =
-  ## A frame's data plane as an array of `T`.
-  cast[ptr UncheckedArray[T]](frame.data[plane])
+  ## An audio frame's plane as an array of `T`. Through `extended_data`:
+  ## `data` holds only the first eight of a planar frame's channels.
+  cast[ptr UncheckedArray[T]](
+    cast[ptr UncheckedArray[ptr uint8]](frame.extended_data)[plane])
 
 func planeRow*(frame: ptr AVFrame, plane, y: int): ptr UncheckedArray[uint8] {.inline.} =
   ## Row `y` of a picture's plane.

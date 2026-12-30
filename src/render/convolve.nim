@@ -44,7 +44,7 @@ proc decodeIR(path: string, sr: cint): seq[seq[float32]] =
     for f in frames:
       var f = f
       for ch in 0 ..< channels:
-        let src = cast[ptr UncheckedArray[cfloat]](f.data[ch])
+        let src = f.planeAs(ch, cfloat)
         let start = dst[ch].len
         dst[ch].setLen(start + f.nb_samples)
         for k in 0 ..< f.nb_samples.int:
