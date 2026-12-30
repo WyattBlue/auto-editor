@@ -25,8 +25,6 @@ func support(kind: ExportKind): Support {.raises: [].} =
   case kind
   of exPremiere:
     Support(actions: {actSpeed, actOpacity, actVolume}, v: lrAll, a: lrAll)
-  of exResolveFcp7:
-    Support(actions: {actSpeed, actOpacity, actVolume}, v: lrBase, a: lrAll)
   of exFinalCutPro:
     Support(actions: {actSpeed}, v: lrBase, a: lrSameSource, ramps: true)
   of exResolve: Support(actions: {actSpeed}, v: lrBase, a: lrAll, ramps: true)
@@ -39,8 +37,8 @@ func support(kind: ExportKind): Support {.raises: [].} =
   else: Support(v: lrAll, a: lrAll)
 
 func isEditorExport*(kind: ExportKind): bool {.raises: [].} =
-  kind in {exPremiere, exResolveFcp7, exFinalCutPro, exResolve, exShotcut,
-    exKdenlive, exPremiereOtio, exEdl}
+  kind in {exPremiere, exFinalCutPro, exResolve, exShotcut, exKdenlive,
+    exPremiereOtio, exEdl}
 
 func appliesTo(kind: ActionKind, video: bool): bool {.raises: [].} =
   # Every clip of a section shares its action group, so a video clip also
@@ -156,8 +154,7 @@ proc exportDrops*(tl: v3, kind: ExportKind): seq[string] {.raises: [].} =
     # Resolve reads no markers from FCPXML, though the file has them.
     if kind == exResolve:
       result.add plural(tl.markers.len, "marker")
-    if kind in {exFinalCutPro, exResolveFcp7} and
-        tl.markers.anyIt(it.color != mcBlue):
+    if kind == exFinalCutPro and tl.markers.anyIt(it.color != mcBlue):
       result.add "marker colors"
     if kind in {exEdl, exShotcut, exKdenlive} and tl.markers.anyIt(it.note != ""):
       result.add "marker notes"

@@ -86,53 +86,6 @@ proc speedup(map: SpeedMap, clip: Clip, inFrame, outFrame: int64): XmlNode =
 
   return fil
 
-# Resolve's freeze frame is a clip this long, entered an hour in, whose
-# Time Remap stands on the held frame.
-const freezeLen = 1800001'i64
-const freezeIn = 108000'i64
-
-proc freezeRemap(held, inFrame, outFrame, last: int64): XmlNode =
-  ## Written as Resolve writes it, which is the only form it reads back.
-  func plain(id, value: string, min = "", max = ""): XmlNode =
-    result = newElement("parameter")
-    result.add elem("name", id)
-    result.add elem("parameterid", id)
-    if value != "": result.add elem("value", value)
-    if min != "": result.add elem("valuemin", min)
-    if max != "": result.add elem("valuemax", max)
-
-  let effect = newElement("effect")
-  effect.add elem("name", "Time Remap")
-  effect.add elem("effectid", "timeremap")
-  effect.add elem("effecttype", "motion")
-  effect.add elem("mediatype", "video")
-  effect.add elem("effectcategory", "motion")
-  effect.add plain("speed", "0", "-10000", "10000")
-  effect.add plain("reverse", "FALSE")
-  effect.add plain("frameblending", "FALSE")
-  effect.add plain("variablespeed", "0", "0", "1")
-  let graph = plain("graphdict", "")
-  for (at, value, flag) in [(0'i64, held, "speedkfstart"),
-      (inFrame, held, "speedkfin"), (outFrame, held, "speedkfout"),
-      (freezeLen, held + 1, "speedkfend")]:
-    let kf = newElement("keyframe")
-    kf.add elem("when", $at)
-    kf.add elem("value", $value)
-    kf.add elem("speedvirtualkf", "TRUE")
-    kf.add elem(flag, "TRUE")
-    graph.add kf
-  graph.add elem("valuemin", "0")
-  graph.add elem("valuemax", $last)
-  let curve = newElement("interpolation")
-  curve.add elem("name", "FCPCurve")
-  graph.add curve
-  effect.add graph
-  result = newElement("filter")
-  result.add elem("enabled", "TRUE")
-  result.add elem("start", "-1")
-  result.add elem("end", "-1")
-  result.add effect
-
 func rampPoints(act: Action, dur: int64, fps: float): seq[(float32, float32)] =
   if act.kf.len <= 1:
     return @[(0.0'f32, (if act.kf.len == 1: act.kf[0] else: 1.0'f32))]
@@ -206,31 +159,27 @@ func audioLevelsFilter(act: Action, inFrame, outFrame, dur: int64,
   result.add effect
 
 proc addTicks(clipitem: XmlNode, effects: Actions, clip: Clip,
-    inFrame, outFrame: int64, tb: AVRational, video: bool, freeze = false) =
+    inFrame, outFrame: int64, tb: AVRational, video: bool) =
   ## Premiere's source times for <in> and <out>, which count frames after the
   ## speed change while the ticks count before it. Premiere keeps video on
   ## whole source frames, the ones the render shows, and audio exact.
   let map = initSpeedMap(effects)
   let perFrame = pproTicksPerSecond.float * tb.den.float / tb.num.float
   for (tag, frame) in [("pproTicksIn", inFrame), ("pproTicksOut", outFrame)]:
-    # A freeze frame's <in> and <out> aren't its source's; a slowed hold's
-    # part of a frame is the point of it, so it stays exact.
-    let source = (if freeze: float64(clip.offset + ord(frame == outFrame))
-                  else: map.mediaFrame(clip, frame))
+    let source = map.mediaFrame(clip, frame)
+    # A slowed hold's part of a frame is the point of it, so it stays exact.
     let ticks = (if video and map.mean != 0: round(source) else: source) * perFrame
     clipitem.add elem(tag, $int64(round(ticks)))
 
 proc clipFilters(effects: Actions, clip: Clip, isVideo: bool, inFrame, outFrame,
-    dur: int64, fps: float, freezeLast = -1'i64): seq[XmlNode] =
+    dur: int64, fps: float): seq[XmlNode] =
   var seen: set[ActionKind]
   for a in effects:
     if a.kind notin seen:
       seen.incl a.kind
       case a.kind
       of actSpeed:
-        if freezeLast >= 0:
-          result.add freezeRemap(clip.offset, inFrame, outFrame, freezeLast)
-        else: result.add speedup(initSpeedMap(effects), clip, inFrame, outFrame)
+        result.add speedup(initSpeedMap(effects), clip, inFrame, outFrame)
       of actOpacity:
         if isVideo:
           result.add opacityFilter(a, inFrame, outFrame, dur, fps)
@@ -259,9 +208,9 @@ proc mediaDef(filedef: XmlNode, url: string, mi: MediaInfo, tl: v3, tb: int64,
   rate2.add elem("ntsc", ntsc)
   filedef.add rate2
 
-  # Blank for Resolve (which needs the tag present but empty) and for real video
-  # (Premiere reads the length from the media); a frame count for still images so
-  # Premiere holds them instead of falling back to its huge default still length.
+  # Blank for real video (Premiere reads the length from the media); a frame
+  # count for still images so Premiere holds them instead of falling back to
+  # its huge default still length.
   filedef.add elem("duration", durationStr)
 
   let mediadef = newElement("media")
@@ -295,21 +244,15 @@ proc mediaDef(filedef: XmlNode, url: string, mi: MediaInfo, tl: v3, tb: int64,
 type FileDefs = object
   urls, ids: Table[MediaInfo, string]
   written: HashSet[string] # urls that already have a full <file> definition
-  resolve: bool
 
 proc makeFiledef(files: var FileDefs, clipitem: XmlNode, mi: MediaInfo,
     tl: v3, timebase: int64, ntsc: string) =
   let pathurl = files.urls[mi]
   let filedef = <>file(id = files.ids[mi])
   if pathurl notin files.written:
-    let durationStr =
-      # Resolve places a freeze frame by the media's length, and takes a
-      # still's from the clip.
-      if files.resolve: (if mi.isStill: "" else: $int64(mi.duration * tl.tb))
-      # Premiere holds a still for the length given; blank, it ignores the
-      # clip's in/out and falls back to a ~12h default.
-      elif mi.isStill: $tl.len
-      else: ""                              # Premiere reads media length
+    # Premiere holds a still for the length given; blank, it ignores the
+    # clip's in/out and falls back to a ~12h default.
+    let durationStr = (if mi.isStill: $tl.len else: "")
     mediaDef(filedef, pathurl, mi, tl, timebase, ntsc, durationStr)
     files.written.incl(pathurl)
   clipitem.add filedef
@@ -319,113 +262,6 @@ proc dissolveItem(t: Transition, mediaType: string, timebase: int64,
 
 func channelsOf(mi: MediaInfo, stream: int16): int {.inline.} =
   if stream >= 0 and stream.int < mi.a.len: max(1, mi.a[stream].channels.int) else: 1
-
-type ResolveAudioIds = seq[seq[seq[int]]] # [layer][channel][clip] -> clipitem id; 0 if none
-
-proc planResolveAudio(tl: v3, ptrToMi: Table[ptr string, MediaInfo]): ResolveAudioIds =
-  ## Resolve imports every audio clipitem as mono, reading trackindex as a
-  ## channel of the file's first audio stream, so each channel gets its own
-  ## track. setStreamTo0 has already made every clip's stream the first.
-  # Ids must be unique across every audio track (a per-track j would repeat
-  # them, making <link> refs ambiguous); audio continues after the video ids.
-  var nextId = (if tl.v.len > 0: tl.v[0].len else: 0)
-  for alayer in tl.a:
-    var channels = 1
-    for aclip in alayer:
-      if aclip.src != nil:
-        channels = max(channels, ptrToMi[aclip.src].channelsOf(aclip.stream))
-    var layer = newSeq[seq[int]](channels)
-    for sub in 0 ..< channels:
-      layer[sub] = newSeq[int](alayer.len)
-      for j, aclip in alayer:
-        if aclip.src != nil and sub < ptrToMi[aclip.src].channelsOf(aclip.stream):
-          nextId += 1
-          layer[sub][j] = nextId
-    result.add layer
-
-proc addResolveLinks(clipitem: XmlNode, tl: v3, audioIds: ResolveAudioIds, j: int) =
-  ## Link the video clip and every audio channel at position `j` together, so
-  ## they move as one.
-  var members: seq[(int, string)]
-  if tl.v.len > 0 and j < tl.v[0].len and tl.v[0][j].src != nil:
-    members.add (j + 1, "video")
-  for layer in audioIds:
-    for ids in layer:
-      if j < ids.len and ids[j] != 0:
-        members.add (ids[j], "audio")
-  if members.len < 2:
-    return
-  for (id, mediaType) in members:
-    let link = newElement("link")
-    link.add elem("linkclipref", &"clipitem-{id}")
-    link.add elem("mediatype", mediaType)
-    clipitem.add link
-
-proc resolveWriteAudio(audio: XmlNode, files: var FileDefs, tl: v3,
-    ptrToMi: Table[ptr string, MediaInfo], audioIds: ResolveAudioIds,
-    timebase: int64, ntsc: string) =
-  for t, alayer in tl.a.pairs:
-    let transitions = (if t < tl.at.len: tl.at[t] else: @[])
-    let transitionLinks = transitionPlan(alayer, transitions)
-    for sub, ids in audioIds[t]:
-      let track = newElement("track")
-      for j, aclip in alayer.pairs:
-        if ids[j] != 0:
-          let mi = ptrToMi[aclip.src]
-          if transitionLinks[j].incoming >= 0:
-            let transition = transitions[transitionLinks[j].incoming]
-            if transition.alignment == taStart:
-              track.add dissolveItem(transition, "audio", timebase, ntsc)
-
-          var startVal = $aclip.start
-          var endVal = $(aclip.start + aclip.dur)
-          var inFrame = aclip.offset
-          var outFrame = aclip.offset + aclip.dur
-          if transitionLinks[j].incoming >= 0:
-            let transition = transitions[transitionLinks[j].incoming]
-            if transition.alignment == taCenter:
-              startVal = "-1"
-              inFrame = max(0'i64, inFrame - transition.dur div 2)
-            elif transition.alignment == taStart:
-              startVal = "-1"
-          if transitionLinks[j].outgoing >= 0:
-            let transition = transitions[transitionLinks[j].outgoing]
-            if transition.alignment == taCenter:
-              endVal = "-1"
-              outFrame += transition.dur - transition.dur div 2
-            elif transition.alignment == taEnd:
-              endVal = "-1"
-          let inVal = $inFrame
-          let outVal = $outFrame
-
-          let clipitem = newElement("clipitem")
-          clipitem.attrs = {"id": &"clipitem-{ids[j]}"}.toXmlAttributes
-          clipitem.add elem("name", agSplitFile(mi.path).name)
-          clipitem.add elem("start", startVal)
-          clipitem.add elem("end", endVal)
-          clipitem.add elem("enabled", "TRUE")
-          clipitem.add elem("in", inVal)
-          clipitem.add elem("out", outVal)
-          clipitem.addTicks(tl.effects[aclip.effects], aclip, inFrame, outFrame, tl.tb, false)
-
-          files.makeFiledef(clipitem, mi, tl, timebase, ntsc)
-
-          let sourcetrack = newElement("sourcetrack")
-          sourcetrack.add elem("mediatype", "audio")
-          sourcetrack.add elem("trackindex", $(sub + 1))
-          clipitem.add sourcetrack
-
-          clipitem.addResolveLinks(tl, audioIds, j)
-
-          for f in clipFilters(tl.effects[aclip.effects], aclip, false, inFrame,
-              outFrame, aclip.dur, tl.tb.float64):
-            clipitem.add f
-
-          track.add clipitem
-          if transitionLinks[j].outgoing >= 0:
-            track.add dissolveItem(transitions[transitionLinks[j].outgoing],
-              "audio", timebase, ntsc)
-      audio.add track
 
 type AudioTrackInfo = object
   layerIdx: int         # Index into tl.a
@@ -621,11 +457,11 @@ proc dissolveItem(t: Transition, mediaType: string, timebase: int64,
   else: discard
   result.add effect
 
-proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) =
+proc fcp7WriteXml*(name, output: string, tl: v3, probes: Probes) =
   let (width, height) = tl.res
   let (timebase, ntsc) = setTbNtsc(tl.tb)
 
-  var files = FileDefs(resolve: resolve)
+  var files: FileDefs
   var ptrToMi = initTable[ptr string, MediaInfo]()       # Cache ptr -> MediaInfo lookup
 
   var idCounter = 0
@@ -647,11 +483,10 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
     videoTrackStart[k] = nextVideoId
     nextVideoId += tl.v[k].len
   let firstAudioId = (if hasVideo: nextVideoId else: 1)
-  let audioPlan = if resolve: @[] else: planPremiereAudio(tl, ptrToMi, firstAudioId)
-  let resolveAudio = if resolve: planResolveAudio(tl, ptrToMi) else: @[]
+  let audioPlan = planPremiereAudio(tl, ptrToMi, firstAudioId)
 
   let xmeml = <>xmeml(version = "5")
-  let sequence = (if resolve: <>sequence() else: <>sequence(explodedTracks = "true"))
+  let sequence = <>sequence(explodedTracks = "true")
 
   sequence.add elem("name", name)
   sequence.add elem("duration", $tl.len)
@@ -678,10 +513,6 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
 
   if hasVideo:
     for vIdx, vlayer in tl.v:
-      # resolve-fcp7's link/id scheme is wired for a single video track; only
-      # Premiere gets the overlay tracks (v[1..]).
-      if resolve and vIdx > 0:
-        break
       if vlayer.len != 0:
         let track = newElement("track")
         let trackStart = videoTrackStart[vIdx]
@@ -705,8 +536,7 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
             # real media keeps its true source in/out.
             let hold = not still and tl.effects[clip.effects].hasHold
             var inFrame = clip.offset
-            if hold and resolve: inFrame = freezeIn
-            elif hold:
+            if hold:
               # Rounded up, so the slowed clip never starts before its frame.
               inFrame = int64(ceil(clip.offset.float64 / holdSpeed(clip.dur)))
             var outFrame = inFrame + clip.dur
@@ -738,9 +568,7 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
             if still: clipitem.addTicks(tl.effects[clip.effects], clip, 0, clip.dur, tl.tb, true)
             else:
               clipitem.addTicks(tl.effects[clip.effects], clip, inFrame, outFrame,
-                tl.tb, true, hold and resolve)
-            if hold and resolve:
-              clipitem.add elem("duration", $freezeLen)
+                tl.tb, true)
 
             files.makeFiledef(clipitem, mi, tl, timebase, ntsc)
 
@@ -748,13 +576,10 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
 
             for f in clipFilters(tl.effects[clip.effects], clip, true,
                 (if still: 0'i64 else: inFrame), (if still: clip.dur else: outFrame),
-                clip.dur, tl.tb.float64,
-                (if hold and resolve: int64(mi.duration * tl.tb) - 1 else: -1'i64)):
+                clip.dur, tl.tb.float64):
               clipitem.add f
 
-            if resolve:
-              clipitem.addResolveLinks(tl, resolveAudio, j)
-            elif vIdx == 0:
+            if vIdx == 0:
               # Base track: link the clip to itself and to its aligned audio clips so
               # they move together. Overlay tracks (v[1..]) carry no audio, so they
               # stay standalone rather than forming a one-member self-link group.
@@ -785,10 +610,7 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
 
   # Audio definitions and clips
   let audio = newElement("audio")
-  if resolve:
-    resolveWriteAudio(audio, files, tl, ptrToMi, resolveAudio, timebase, ntsc)
-  else:
-    premiereWriteAudio(audio, files, tl, ptrToMi, audioPlan, timebase, ntsc)
+  premiereWriteAudio(audio, files, tl, ptrToMi, audioPlan, timebase, ntsc)
 
   media.add audio
   sequence.add media
@@ -800,18 +622,17 @@ proc fcp7WriteXml*(name, output: string, resolve: bool, tl: v3, probes: Probes) 
     marker.add elem("name", m.name)
     marker.add elem("in", $m.start)
     marker.add elem("out", (if m.dur > 0: $(m.start + m.dur) else: "-1"))
-    if not resolve:
-      # The eight colors Premiere gives a marker; it has no pink.
-      let color = case m.color
-        of mcBlue: 0xFFFC8D42'u32
-        of mcRed: 0xFF362CD2'u32
-        of mcOrange: 0xFF246FE9'u32
-        of mcYellow: 0xFF2BA1D0'u32
-        of mcGreen: 0xFF378671'u32
-        of mcCyan: 0xFFD6F419'u32
-        of mcPurple, mcPink: 0xFFB18BAF'u32
-        of mcWhite: 0xFFFFFFFF'u32
-      marker.add elem("pproColor", $color)
+    # The eight colors Premiere gives a marker; it has no pink.
+    let color = case m.color
+      of mcBlue: 0xFFFC8D42'u32
+      of mcRed: 0xFF362CD2'u32
+      of mcOrange: 0xFF246FE9'u32
+      of mcYellow: 0xFF2BA1D0'u32
+      of mcGreen: 0xFF378671'u32
+      of mcCyan: 0xFFD6F419'u32
+      of mcPurple, mcPink: 0xFFB18BAF'u32
+      of mcWhite: 0xFFFFFFFF'u32
+    marker.add elem("pproColor", $color)
     sequence.add marker
   xmeml.add sequence
 

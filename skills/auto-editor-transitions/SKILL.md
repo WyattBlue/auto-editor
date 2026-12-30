@@ -93,7 +93,7 @@ video kinds; audio tracks take `dissolve`, `constant-power` or
 | Export | What arrives |
 |---|---|
 | `premiere-otio` | Every kind, as Premiere's own transitions. Of the obsolete kinds, Premiere still reads `page-turn` and `page-peel-obsolete`; the others are sent as a dissolve, since Premiere would drop them and leave a cut. |
-| `premiere`, `resolve-fcp7` (FCP7 XML) | Cross Dissolve; the dips (as Dip to Color Dissolve, which Premiere reads as its Dip to Black or White); `wipe` (as Edge Wipe); Cross Fade (0dB) or (+3dB) for audio. Every other kind becomes a dissolve. |
+| `premiere` (FCP7 XML) | Cross Dissolve; the dips (as Dip to Color Dissolve, which Premiere reads as its Dip to Black or White); `wipe` (as Edge Wipe); Cross Fade (0dB) or (+3dB) for audio. Every other kind becomes a dissolve. |
 | `final-cut-pro`, `resolve` (FCPXML) | Cross Dissolve spine transitions. |
 | `shotcut`, `kdenlive` | Same-track dissolves and crossfades, fade filters at the ends. |
 | `edl` | Dissolves (`D`) and `wipe` (`W001`) events; every kind is named in an `* EFFECT NAME:` comment, which the EDL import reads back. Editors play the kinds their EDL readers know. |

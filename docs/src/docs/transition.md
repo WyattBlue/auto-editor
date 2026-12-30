@@ -81,7 +81,7 @@ The native render and every editor export carry transitions:
 | default (rendered media) | Rendered directly |
 | `v3` | Stored in the `transitions` key |
 | `premiere-otio` | Every kind, as Premiere's own transitions |
-| `premiere`, `resolve-fcp7` (FCP7 XML) | Cross Dissolve, Dip to Color Dissolve, Edge Wipe, and Cross Fade (0dB) or (+3dB) |
+| `premiere` (FCP7 XML) | Cross Dissolve, Dip to Color Dissolve, Edge Wipe, and Cross Fade (0dB) or (+3dB) |
 | `final-cut-pro`, `resolve` (FCPXML) | Cross Dissolve spine transitions |
 | `shotcut` | Same-track transitions (luma + mix), fade filters at the ends |
 | `kdenlive` | Same-track mixes, fade filters at the ends |

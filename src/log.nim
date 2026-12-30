@@ -16,7 +16,7 @@ type
   BarType* = enum
     modern, classic, ascii, machine, none
   ExportKind* = enum
-    exAuto, exDefault, exClipSequence, exV1, exV2, exV3, exPremiere, exResolveFcp7,
+    exAuto, exDefault, exClipSequence, exV1, exV2, exV3, exPremiere,
     exFinalCutPro, exResolve, exShotcut, exKdenlive, exPremiereOtio, exEdl
   ExportSpec* = object
     kind*: ExportKind
@@ -32,7 +32,6 @@ func `$`*(kind: ExportKind): string {.raises: [].} =
   of exV2: "v2"
   of exV3: "v3"
   of exPremiere: "premiere"
-  of exResolveFcp7: "resolve-fcp7"
   of exFinalCutPro: "final-cut-pro"
   of exResolve: "resolve"
   of exShotcut: "shotcut"

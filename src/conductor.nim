@@ -51,7 +51,6 @@ proc parseExportString*(exportStr: string): ExportSpec {.raises: [AutoEditorErro
     elif exportStr.prefixEquals("v2", kindEnd): exV2
     elif exportStr.prefixEquals("v3", kindEnd): exV3
     elif exportStr.prefixEquals("premiere", kindEnd): exPremiere
-    elif exportStr.prefixEquals("resolve-fcp7", kindEnd): exResolveFcp7
     elif exportStr.prefixEquals("final-cut-pro", kindEnd): exFinalCutPro
     elif exportStr.prefixEquals("resolve", kindEnd): exResolve
     elif exportStr.prefixEquals("shotcut", kindEnd): exShotcut
@@ -181,7 +180,7 @@ func exportExt(ext: string, myExport: ExportKind, hasVideo: bool): string =
   ## can't hold the video the export has (an audio-only input that gained a
   ## video layer).
   case myExport:
-    of exPremiere, exResolveFcp7: ".xml"
+    of exPremiere: ".xml"
     of exFinalCutPro, exResolve: ".fcpxml"
     of exShotcut: ".mlt"
     of exKdenlive: ".kdenlive"
@@ -825,14 +824,7 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     exportJsonTl(tlV3, exportKind, output)
     return
   of exPremiere:
-    fcp7WriteXml(tlName, output, false, tlV3, probes)
-    return
-  of exResolveFcp7:
-    # Resolve reads only a file's first audio stream from FCP7 XML
-    # (sourcetrack/trackindex is not honored across streams), so split
-    # multi-track audio into per-stream wavs like the fcpxml resolve export.
-    tlV3.setStreamTo0(interner)
-    fcp7WriteXml(tlName, output, true, tlV3, probes)
+    fcp7WriteXml(tlName, output, tlV3, probes)
     return
   of exFinalCutPro:
     fcp11WriteXml(tlName, fcpVersion, output, false, tlV3, probes)

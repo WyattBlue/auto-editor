@@ -89,7 +89,7 @@ func timecode(self: MediaInfo): string {.raises: [].} = # In SMPTE
       return v.timecode
   return "00:00:00:00"
 
-proc startPoint*(mi: MediaInfo, tb: AVRational): int64 =
+proc startPoint*(mi: MediaInfo, tb: AVRational): int64 {.raises: [].} =
   ## Where the source's start timecode puts its first frame, in `tb`'s
   ## frames. A timecode counts frames at the source's own rate, which the
   ## timeline's can differ from. One that can't be read is taken as none:
@@ -98,8 +98,7 @@ proc startPoint*(mi: MediaInfo, tb: AVRational): int64 =
     if mi.v.len > 0 and mi.v[0].avg_rate.isValid: mi.v[0].avg_rate
     else: tb
   try:
-    av_rescale_q(smpteFrames(mi.timecode, rate).int64, av_inv_q(rate),
-      av_inv_q(tb))
+    av_rescale_q(smpteFrames(mi.timecode, rate).int64, av_inv_q(rate), av_inv_q(tb))
   except ValueError as e:
     warning &"Ignoring {mi.path}'s start timecode '{mi.timecode}': {e.msg}"
     0'i64
@@ -210,7 +209,8 @@ proc addMarkers(asset: XmlNode, tl: v3, clip: Clip, startPoint: int64,
       asset.add marker
 
 proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
-    ptrToIdx: Table[ptr string, int], clip: Clip, resolve: bool): (XmlNode, int64) =
+    ptrToIdx: Table[ptr string, int], clip: Clip, resolve: bool): (XmlNode,
+    int64) {.raises: [].} =
   ## The clip's element, and its media's start point.
   let i = ptrToIdx.getOrDefault(clip.src)
   let startPoint = sources[i].startPoint(tl.tb)

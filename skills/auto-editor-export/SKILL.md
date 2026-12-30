@@ -18,7 +18,6 @@ auto-editor video.mp4 --export premiere    # → video_ALTERED.xml for Premiere 
 |---|---|---|
 | `premiere` | Adobe Premiere Pro (fcp7 xml) | `.xml` |
 | `resolve` | DaVinci Resolve (fcpxml) | `.fcpxml` |
-| `resolve-fcp7` | Resolve via legacy fcp7 xml | `.xml` |
 | `final-cut-pro` | Final Cut Pro | `.fcpxml` |
 | `shotcut` | ShotCut | `.mlt` |
 | `kdenlive` | Kdenlive | `.kdenlive` |

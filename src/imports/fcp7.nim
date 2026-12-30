@@ -322,7 +322,7 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
     tuple[clips: seq[Clip], transitions: seq[Transition], laterChannels: bool,
       markers: seq[Marker]] =
   ## `laterChannels` is set when every audio clip names a channel past the
-  ## first of its stream, as on the per-channel tracks resolve-fcp7 writes.
+  ## first of its stream, as when each channel has its own mono track.
   ## `markers` are the clips' own, placed on the timeline.
   result.laterChannels = audio
   var items: seq[XmlNode]
