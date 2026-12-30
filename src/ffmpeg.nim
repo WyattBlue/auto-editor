@@ -493,7 +493,9 @@ func `$`*(layout: ref AVChannelLayout): string = $(addr layout[])
 
 type
   # https://ffmpeg.org/doxygen/8.0/structAVFrame.html
-  AVFrame* {.importc, completeStruct, header: "<libavutil/frame.h>".} = object
+  # Not a `completeStruct`: fields are added to the end between versions
+  # (`alpha_mode`), and its size is the header's to say.
+  AVFrame* {.importc, header: "<libavutil/frame.h>".} = object
     data*: array[8, ptr uint8]
     linesize*: array[8, cint]
     extended_data*: ptr ptr uint8
