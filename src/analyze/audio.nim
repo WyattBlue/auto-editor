@@ -57,6 +57,7 @@ type
     targetFormat: AVSampleFormat
     readBuffer: ptr uint8
     maxBufferSize: int
+    written: int64 ## samples put in the FIFO so far
 
   AudioProcessor* = object
     `iterator`*: AudioIterator
@@ -131,11 +132,32 @@ proc writeFrame(iter: AudioIterator, frame: ptr AVFrame) =
         cast[pointer](addr resampledFrame.data[0]), resampledFrame.nb_samples)
       if ret < resampledFrame.nb_samples:
         error "Could not write data to FIFO"
+      iter.written += resampledFrame.nb_samples
 
       # Free the resampled frame (since AudioResampler allocated it)
       av_frame_free(addr resampledFrame)
   except ValueError as e:
     error &"Error resampling audio frame: {e.msg}"
+
+proc gapBefore(iter: AudioIterator, frame: ptr AVFrame, tb: AVRational,
+    startPts, origin: int64): int64 =
+  ## The samples of silence the stream leaves between what's been written and
+  ## `frame`: a stream that starts late, or stops for a while, has no packets
+  ## there. `origin` is where the first sample written sits.
+  let ts = bestPts(frame)
+  if ts == AV_NOPTS_VALUE or not tb.isValid:
+    return 0
+  let pos = av_rescale_q(ts - startPts, tb,
+    AVRational(num: 1, den: iter.sampleRate))
+  audioGap(origin + iter.written, pos, iter.sampleRate)
+
+proc writeSilence(iter: AudioIterator, samples: int) =
+  var zeros = newSeq[int16](samples * iter.channelCount)
+  var data = addr zeros[0]
+  if av_audio_fifo_write(iter.fifo, cast[pointer](addr data),
+      samples.cint) < samples:
+    error "Could not write data to FIFO"
+  iter.written += samples
 
 proc hasChunk(iter: AudioIterator): bool =
   let availableSamples = av_audio_fifo_size(iter.fifo)
@@ -293,12 +315,19 @@ iterator channelPeaks*(processor: var AudioProcessor, container: InputContainer,
     processor.codecCtx, frame)
   defer: reader.close()
   var decoded, tailDone = false
+  var owed = 0'i64 # silence to write before the frame in hand
   while true:
     let iter = processor.`iterator`
     if iter != nil and iter.hasChunk():
       discard
     elif not decoded:
-      if reader.next():
+      if owed > 0:
+        # A bucket at a time, so a long gap doesn't fill the FIFO.
+        let n = min(owed, iter.maxBufferSize.int64)
+        iter.writeSilence(n.int)
+        owed -= n
+        if owed == 0: iter.writeFrame(frame)
+      elif reader.next():
         if iter == nil:
           processor.`iterator` = newAudioIterator(frame.sample_rate,
             addr frame.ch_layout, processor.chunkDuration)
@@ -310,7 +339,10 @@ iterator channelPeaks*(processor: var AudioProcessor, container: InputContainer,
             else: 0'i64)
           firstSamplePos = (pts * int64(frame.sample_rate) * int64(
               tb.num)) div int64(tb.den)
-        processor.`iterator`.writeFrame(frame)
+        else:
+          owed = iter.gapBefore(frame, audioStream.time_base,
+            container.startPts(audioStream), firstSamplePos)
+        if owed == 0: processor.`iterator`.writeFrame(frame)
       else:
         decoded = true
         if iter != nil: iter.flushResampler()
@@ -336,17 +368,29 @@ iterator loudness*(processor: var AudioProcessor, container: InputContainer): Un
   var reader = initFrameReader(container, processor.audioIndex,
     processor.codecCtx, frame)
   defer: reader.close()
+  let audioStream = container.formatContext.streams[processor.audioIndex]
+  let startPts = container.startPts(audioStream)
   var decoded, tailDone = false
+  var owed = 0'i64 # silence to write before the frame in hand
   while true:
     let iter = processor.`iterator`
     if iter != nil and iter.hasChunk():
       discard
     elif not decoded:
-      if reader.next():
+      if owed > 0:
+        # A chunk at a time, so a long gap doesn't fill the FIFO.
+        let n = min(owed, iter.maxBufferSize.int64)
+        iter.writeSilence(n.int)
+        owed -= n
+        if owed == 0: iter.writeFrame(frame)
+      elif reader.next():
         if iter == nil:
           processor.`iterator` = newAudioIterator(frame.sample_rate,
             addr frame.ch_layout, processor.chunkDuration, processor.channel)
-        processor.`iterator`.writeFrame(frame)
+        # Chunk 0 is the timeline's time 0, wherever the stream starts.
+        owed = processor.`iterator`.gapBefore(frame, audioStream.time_base,
+          startPts, 0)
+        if owed == 0: processor.`iterator`.writeFrame(frame)
       else:
         decoded = true
         if iter != nil: iter.flushResampler()

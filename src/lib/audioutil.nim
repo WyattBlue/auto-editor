@@ -24,6 +24,14 @@ func audioChannelName*(code: string): string {.raises: [].} =
     if code == c:
       return friendly
 
+func audioGap*(expected, actual: int64, rate: int): int64 {.raises: [].} =
+  ## The samples of silence a stream leaves before a frame timestamped at
+  ## sample `actual`, when `expected` have been taken. Under a video frame's
+  ## worth is taken as none: timestamps are rounded to the container's time
+  ## base, and an ordinary file shouldn't gain gaps from that.
+  let gap = actual - expected
+  if gap > rate div 25: gap else: 0
+
 const
   minSampleRate* = 100
   maxSampleRate* = 768_000 ## the highest PCM rate in use

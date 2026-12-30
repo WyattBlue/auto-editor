@@ -1,6 +1,7 @@
 import std/[json, os, sequtils, strformat, strutils, typedthreads]
 import ./[av, ffmpeg, log]
-import ./lib/[lang, pausecut, srttime]
+import ./lib/[audioutil, lang, pausecut, srttime]
+import ./util/rational
 
 type
   WhisperCtx = pointer
@@ -395,7 +396,8 @@ proc fileSource*(fmtCtx: ptr AVFormatContext, stop: ptr bool): PacketSource =
 proc run*(readPacket: PacketSource, audioStream: ptr AVStream,
     model, language: string, translate: bool, format, output: string,
     queue: int, threshold: float32, prompt: string, threads: cint,
-    splitWords, debug: bool, heardMs: ptr int64 = nil, live = false) =
+    splitWords, debug: bool, heardMs: ptr int64 = nil, live = false,
+    startPts = AV_NOPTS_VALUE) =
   ## Read `audioStream`'s packets from `readPacket` (a file or the live mic)
   ## until it ends, transcribing each detected speech segment. Output goes to
   ## `output` ("-" = stdout). `heardMs`, if given, follows how much audio has
@@ -608,7 +610,23 @@ proc run*(readPacket: PacketSource, audioStream: ptr AVStream,
       gateFrame(outFrame)
       av_frame_unref(outFrame)
 
+  proc padGap(fr: ptr AVFrame) =
+    # A stream that starts late, or stops for a while, has no packets there.
+    # The gate hears silence for it, so a cue's time is the file's.
+    let ts = bestPts(fr)
+    if startPts == AV_NOPTS_VALUE or ts == AV_NOPTS_VALUE:
+      return
+    let pos = av_rescale_q(ts - startPts, audioStream.time_base,
+      AVRational(num: 1, den: Rate))
+    var gap = audioGap(elapsed, pos, Rate)
+    var zeros: array[WinSize, float32]
+    while gap > 0:
+      let L = min(gap, WinSize).int
+      gateWindow(cast[ptr UncheckedArray[float32]](addr zeros[0]), L)
+      gap -= L
+
   proc feed(fr: ptr AVFrame) =
+    padGap(fr)
     # abuffer refuses frames that differ from its setup, and a stream can
     # switch channel configurations mid-way (AAC): finish this graph and
     # build one for the new input.
@@ -676,6 +694,7 @@ proc transcribeFile*(input, model, language: string, threads: int,
   let lang = if model != "apple" and isParakeetModel(model): "auto" else: language
   run(fileSource(container.formatContext, stop), container.audio[0], model, lang,
     translate = false, format = "srt", output = output,
+    startPts = container.startPts(container.audio[0]),
     queue = defaultQueue(model),
     threshold = 0.04, prompt = "", threads = threads.cint, splitWords = true,
     debug = false, heardMs = heardMs)

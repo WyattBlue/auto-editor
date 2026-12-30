@@ -144,6 +144,8 @@ proc main*(cArgs: seq[string]) =
 
   transcribe.run(readPacket, audioStream, model, language, translate, format,
                  output, queue, threshold, prompt, threads, splitWords, isDebug,
-                 live = isMic)
+                 live = isMic,
+                 startPts = (if isMic: AV_NOPTS_VALUE
+                   else: input.startPts(audioStream)))
   if isMic:
     stderr.writeLine("")

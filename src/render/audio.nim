@@ -1,6 +1,6 @@
 import std/[atomics, json, math, sequtils, strformat, strutils, tables]
 import ../[action, av, ffmpeg, graph, log, resampler, timeline]
-import ../lib/[biquad, dnorm16]
+import ../lib/[audioutil, biquad, dnorm16]
 import ../util/rational
 import ./convolve
 
@@ -107,6 +107,7 @@ type
     # configurations mid-way (AAC), and `get` fills a buffer sized by `layout`.
     resampler: AudioResampler
     carry: seq[int16] ## decoded past the last `get`'s end, for a sequential one
+    carryLead: int ## samples of silence the stream leaves before `carry`
 
 func clamp16(v: int32): int16 {.inline.} =
   int16(max(-32768'i32, min(32767'i32, v)))
@@ -272,13 +273,17 @@ proc get(getter: Getter, start, endSample: int, sequential = false): seq[int16] 
   var totalSamples = 0
   if sequential:
     let ch = getter.channels.int
-    let held = min(targetSamples, getter.carry.len div ch)
+    totalSamples = min(targetSamples, getter.carryLead)
+    getter.carryLead -= totalSamples
+    let held = min(targetSamples - totalSamples, getter.carry.len div ch)
     if held > 0:
-      copyMem(addr result[0], addr getter.carry[0], held * ch * sizeof(int16))
+      copyMem(addr result[totalSamples * ch], addr getter.carry[0],
+        held * ch * sizeof(int16))
       getter.carry.delete(0 ..< held * ch)
-    totalSamples = held
+    totalSamples += held
   else:
     getter.carry.setLen(0)
+    getter.carryLead = 0
     # A decoder started inside the stream needs its pre-roll before its
     # output is exact (AAC's overlap, MP3's bit reservoir), so seek that much
     # earlier; the frames before `start` are dropped below. The probe and the
@@ -321,9 +326,10 @@ proc get(getter: Getter, start, endSample: int, sequential = false): seq[int16] 
     let samples = frame.nb_samples
 
     # Convert frame PTS to sample position
+    let framePts = bestPts(frame)
     let frameSamplePos =
-      if frame.pts != AV_NOPTS_VALUE:
-        int64((frame.pts - startOffset).float * timeBase.num.float /
+      if framePts != AV_NOPTS_VALUE:
+        int64((framePts - startOffset).float * timeBase.num.float /
             timeBase.den.float * sampleRate.float)
       else:
         samplesProcessed.int64
@@ -333,6 +339,17 @@ proc get(getter: Getter, start, endSample: int, sequential = false): seq[int16] 
     if not sequential and frameSamplePos + samples.int64 <= start.int64:
       samplesProcessed += samples
     else:
+      # A stream that starts late, or stops for a while, has no packets
+      # there: its frames are placed by their timestamps, with silence
+      # between, which `result` already holds. What doesn't fit this read is
+      # owed to the next one, before the frame carried over to it.
+      if framePts != AV_NOPTS_VALUE and getter.carry.len == 0:
+        let gap = audioGap(start.int64 + totalSamples, frameSamplePos,
+          sampleRate).int
+        let fill = min(gap, targetSamples - totalSamples)
+        totalSamples += fill
+        getter.carryLead = gap - fill
+
       # Calculate how many samples to skip in this frame
       let samplesSkippedInFrame =
         if sequential: 0 else: max(0, start - frameSamplePos.int)
