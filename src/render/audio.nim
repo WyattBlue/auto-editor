@@ -123,8 +123,9 @@ proc toInt16(frame: ptr AVFrame, srcStart, count: int, dst: var seq[int16],
   ## those are dropped. False for a sample format it doesn't read.
   let frameChannels = frame.ch_layout.nb_channels.int
   let fmt = frame.format
-  let planar = fmt in [AV_SAMPLE_FMT_S16P.cint, AV_SAMPLE_FMT_S32P.cint,
-    AV_SAMPLE_FMT_FLTP.cint]
+  let planar = fmt in [AV_SAMPLE_FMT_U8P.cint, AV_SAMPLE_FMT_S16P.cint,
+    AV_SAMPLE_FMT_S32P.cint, AV_SAMPLE_FMT_FLTP.cint, AV_SAMPLE_FMT_DBLP.cint,
+    AV_SAMPLE_FMT_S64P.cint]
   template convert(T: typedesc, sample: untyped) =
     if count <= 0: return true
     # Through a local, since a store could alias the seq's payload pointer
@@ -151,8 +152,13 @@ proc toInt16(frame: ptr AVFrame, srcStart, count: int, dst: var seq[int16],
     convert(int32, int16(ashr(x, 16)))
   elif fmt in [AV_SAMPLE_FMT_FLT.cint, AV_SAMPLE_FMT_FLTP.cint]:
     convert(cfloat, int16(max(-1.0, min(1.0, x.float64)) * 32767.0))
-  elif fmt == AV_SAMPLE_FMT_DBL.cint:
+  elif fmt in [AV_SAMPLE_FMT_DBL.cint, AV_SAMPLE_FMT_DBLP.cint]:
     convert(cdouble, int16(max(-1.0, min(1.0, x)) * 32767.0))
+  elif fmt in [AV_SAMPLE_FMT_U8.cint, AV_SAMPLE_FMT_U8P.cint]:
+    # Unsigned, with silence at 128.
+    convert(uint8, int16((x.int32 - 128) shl 8))
+  elif fmt in [AV_SAMPLE_FMT_S64.cint, AV_SAMPLE_FMT_S64P.cint]:
+    convert(int64, int16(ashr(x, 48)))
   else:
     return false
   true

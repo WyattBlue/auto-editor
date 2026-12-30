@@ -279,7 +279,9 @@ type
     AV_SAMPLE_FMT_S16P,
     AV_SAMPLE_FMT_S32P,
     AV_SAMPLE_FMT_FLTP,
-    AV_SAMPLE_FMT_DBLP
+    AV_SAMPLE_FMT_DBLP,
+    AV_SAMPLE_FMT_S64,
+    AV_SAMPLE_FMT_S64P
 
   AVCodecContext* {.importc, header: "<libavcodec/avcodec.h>".} = object
     av_class*: pointer
