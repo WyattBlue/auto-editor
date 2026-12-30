@@ -4,7 +4,7 @@
 
 import std/[algorithm, math, os, strformat, strutils, tables]
 import ../[action, av, log, timeline]
-import ../lib/[audioutil, lang, numparse, paths]
+import ../lib/[audioutil, cliputil, lang, numparse, paths]
 import ../util/[color, rational, speedmap, xml]
 
 # Tags common in FCPXML, so the parsed tree can share their strings.
@@ -69,8 +69,13 @@ proc attrSeconds(n: XmlNode, name: string, default = 0.0): float64 =
   let s = n.attr(name)
   if s == "": default else: seconds(s, name)
 
-func frames(r: Reader, secs: float64): int64 {.inline.} =
-  int64(round(secs * r.tb.num.float64 / r.tb.den.float64))
+proc frames(r: Reader, secs: float64): int64 {.inline.} =
+  let f = round(secs * r.tb.num.float64 / r.tb.den.float64)
+  # Refused here, so that sums of these can't overflow later; and a float
+  # past an int64 converts to anything.
+  if not (abs(f) <= maxFrames.float64):
+    error "Invalid FCPXML: a time is too large"
+  int64(f)
 
 proc speedOf(r: var Reader, timeMap: XmlNode, inSecs: float64, dur: int64,
     offset: var int64): Action =

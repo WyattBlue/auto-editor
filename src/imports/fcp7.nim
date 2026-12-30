@@ -1,7 +1,7 @@
 import std/[algorithm, sequtils, strformat, strutils, tables]
 from std/math import classify, fcInf, fcNan, fcNegInf, round
 import ../[action, ffmpeg, log, timeline]
-import ../lib/[audioutil, numparse, paths]
+import ../lib/[audioutil, cliputil, numparse, paths]
 import ../util/[color, rational, speedmap, xml]
 
 # Tags common in FCP7 XML, so the parsed tree can share their strings.
@@ -21,10 +21,6 @@ func readTbNtsc(tb: int, ntsc: bool): AVRational =
     # chart in Apple's FCP7 XML docs; see the link in exports/fcp7.nim.
     return tb.int64 * AVRational(num: 1000, den: 1001)
   return AVRational(num: tb.cint, den: 1)
-
-# Frame counts past this (thousands of years) are garbage; capping them lets
-# start, in, and extensions be summed without overflow.
-const maxFrames = 1'i64 shl 40
 
 proc xmlInt(node: XmlNode, lo = low(int64), hi = high(int64)): int64 =
   let s = node.innerText.strip()
@@ -487,8 +483,16 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
             elif remap.freeze and remap.graph.len > 0: int64(round(remap.graph[0][1]))
             elif rampOffset >= 0: rampOffset
             elif inExt > 0: max(0'i64, outVal - outExt - dur)
-            elif ticksIn >= 0: int64(round(ticksIn.float / ticksPerFrame / speed))
+            elif ticksIn >= 0:
+              # A speed near zero puts this past any media.
+              let f = round(ticksIn.float / ticksPerFrame / speed)
+              if not (f <= maxFrames.float64):
+                error "Invalid clipitem: its speed puts it too far into its media"
+              int64(f)
             else: inVal
+          # A freeze's graph can name a time before the media.
+          if offset < 0 or offset > maxFrames:
+            error "Invalid clipitem: its media offset is out of range"
           # A clip carries all of its media's markers, in the media's frames:
           # those in the part it plays show on the timeline. A ramp or a reversed
           # clip moves through its media unevenly, so theirs are left out.

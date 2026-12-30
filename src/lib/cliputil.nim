@@ -5,6 +5,10 @@ from std/math import round, ceil
 # its source. The float32 a speed is stored as, so the bound itself passes.
 const minSpeed* = float64(float32(1 / 99999))
 
+# Frame counts past this (thousands of years) are garbage; capping them as
+# they're read lets start, length and offset be summed without overflow.
+const maxFrames* = 1'i64 shl 40
+
 func holdSpeed*(dur: int64): float64 =
   ## For an editor whose file can't carry a frame hold: a hold plays less
   ## than half a source frame over its length, which never leaves the frame.
