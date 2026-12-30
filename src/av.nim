@@ -630,7 +630,8 @@ proc getContainer*(cache: MediaCache, src: ptr string): InputContainer =
     cache.cns[src] = (try: open(src[]) except IOError as e: error e.msg)
   return cache.cns[src]
 
-const MaxOutputOptions = 2 # makeMedia sets at most frag_duration and movflags.
+# makeMedia sets at most frag_duration, movflags and a WebP's loop.
+const MaxOutputOptions = 3
 
 type OutputOptions* = object
   ## Small, inline option storage used while configuring the output muxer.
