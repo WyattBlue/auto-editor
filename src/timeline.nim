@@ -855,19 +855,34 @@ proc bakeTransitions*(source: v3): v3 =
       var fadeOutStart = 0'i64
       var hasFadeOut = false
       var inCurve, outCurve = tkDissolve
+      # Once per clip, not per part: a ramp's map takes 512 speed lookups.
+      let speedMap = initSpeedMap(tl.effects[original.effects])
+      # Frames of a centered transition that come before the source's first.
+      var lead = 0'i64
 
       if plan[i].incoming >= 0:
         let t = transitions[plan[i].incoming]
         let before = (if t.alignment == taCenter: t.dur div 2 else: 0'i64)
-        clip.offset = max(0'i64,
-          clip.offsetMovedBy(tl.effects[clip.effects], -before))
-        clip.start -= before
-        clip.dur += before
+        # The clip reaches back only as far as its source does. Starting it
+        # the whole way back from the source's first frame would play all
+        # of it early, and a ramp's offset would be negative.
+        var have = before
+        if not tl.effects[clip.effects].hasHold:
+          if speedMap.ramp:
+            while have > 0 and speedMap.mean * (clip.offset.float +
+                clip.dur.float * speedMap.mediaAt(-have.float / clip.dur.float)) < -0.5:
+              dec have
+          else:
+            have = min(before, clip.offset)
+        lead = before - have
+        clip.offset = clip.offsetMovedBy(tl.effects[clip.effects], -have)
+        clip.start -= have
+        clip.dur += have
         # A window blends the clip in by itself.
         if isVideo:
           fadeInEnd = clip.start
         else:
-          fadeInEnd = clip.start + t.dur
+          fadeInEnd = clip.start - lead + t.dur
           inCurve = t.kind
 
       if plan[i].outgoing >= 0:
@@ -890,8 +905,6 @@ proc bakeTransitions*(source: v3): v3 =
       else:
         fadeOutStart = clipEnd
 
-      # Once per clip, not per part: a ramp's map takes 512 speed lookups.
-      let speedMap = initSpeedMap(tl.effects[original.effects])
       template addPart(lo, hi: int64, fadeIn, fadeOut: bool) =
         if hi > lo:
           var part = clip
@@ -909,6 +922,16 @@ proc bakeTransitions*(source: v3): v3 =
             part.effects = tl.withRamp(rampCache, effectIndex, part.effects,
               outCurve, false, hi - lo)
           outTrack.add part
+
+      if lead > 0 and isVideo:
+        # The source's first frame stands in for the rest, as in an editor.
+        var acts: seq[Action]
+        for a in tl.effects[original.effects]:
+          if a.kind != actSpeed: acts.add a
+        acts.add Action(kind: actSpeed, val: 0)
+        outTrack.add Clip(src: clip.src, start: clip.start - lead, dur: lead,
+          offset: 0, stream: clip.stream,
+          effects: effectIndex.intern(tl.effects, newActions(acts)))
 
       addPart(clip.start, fadeInEnd, fadeIn = fadeInEnd > clip.start,
         fadeOut = false)
