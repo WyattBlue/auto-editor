@@ -1,7 +1,7 @@
 import std/[options, os, parseutils, sequtils, strformat, strutils]
 import ./[about, action, cli, conductor, edit, ffmpeg, license, log]
 import ./cmds/[cache, desc, info, levels, subdump, whisper]
-import ./lib/[audioutil, cliputil, escape, numparse, paths, suggest, term, text, tinyre]
+import ./lib/[audioutil, cliputil, escape, numparse, paths, suggest, term, text]
 import ./render/burnsubs
 import ./util/[color, parse, rational, timecode]
 from ./av import codecAlias
@@ -233,8 +233,7 @@ when not defined(emscripten):
     if args.outputFormat != "":
       outputFormat = args.outputFormat
     else:
-      let (dir, name, _) = agSplitFile(myInput)
-      outputFormat = replace(dir & "/" & name, re"\W+", "-") & ".%(ext)s"
+      outputFormat = downloadName(myInput) & ".%(ext)s"
 
     var cmd: seq[string] = @[]
     if downloadFormat != "":
@@ -264,14 +263,27 @@ when not defined(emscripten):
         discard
 
     if not reusable:
-      if fileExists(location):
-        try: removeFile(location)
-        except OSError: error &"Couldn't remove old download: {location}"
+      # Set aside, not removed: the old download is still the only one if
+      # this one fails.
+      let old = location & ".old"
+      let hadOld = fileExists(location)
+      if hadOld:
+        try: moveFile(location, old)
+        except CatchableError: error &"Couldn't move old download: {location}"
 
       let p = startProcess(ytDlpPath, args = cmd, options = {poUsePath,
           poParentStreams})
       defer: p.close()
       discard p.waitForExit()
+
+      if hadOld:
+        let failed = not fileExists(location)
+        try:
+          if failed: moveFile(old, location)
+          else: removeFile(old)
+        except CatchableError: discard
+        if failed:
+          error &"Download failed; the old one is kept: {location}"
 
     if not fileExists(location):
       error &"Download file wasn't created: {location}"

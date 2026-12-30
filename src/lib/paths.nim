@@ -105,3 +105,21 @@ func agSplitFile*(path: string): tuple[dir, name, ext: string] =
     result.ext = substr(path, dotPos)
   else:
     result.name = path
+
+func downloadName*(url: string): string =
+  ## A file name (without extension) for `url`'s download. What tells two
+  ## videos apart is often the query, which reads as part of an extension,
+  ## so a hash of the whole URL goes on the end; the start stays readable.
+  var readable = ""
+  for c in url:
+    if c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}: readable.add c
+    elif readable.len > 0 and readable[^1] != '-': readable.add '-'
+    if readable.len >= 60: break
+  if readable.len > 0 and readable[^1] != '-': readable.add '-'
+  var h = 0xcbf29ce484222325'u64 # FNV-1a
+  for c in url:
+    h = (h xor c.uint64) * 0x100000001b3'u64
+  const hex = "0123456789abcdef"
+  result = readable
+  for i in 0 ..< 10:
+    result.add hex[int((h shr (60 - 4 * i)) and 15)]
