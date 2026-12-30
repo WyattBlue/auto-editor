@@ -1,4 +1,4 @@
-import std/[json, strformat, strutils, tables]
+import std/[algorithm, json, strformat, strutils, tables]
 import ../[action, av, ffmpeg, log, media, timeline]
 import ../lib/[audioutil, lang]
 import ../util/[color, rational]
@@ -22,6 +22,12 @@ type EffectMemo = Table[seq[string], uint32]
   ## The group each list of effect strings in a timeline came to. A timeline
   ## repeats a few lists across its clips, and parsing one costs far more
   ## than looking it up.
+
+proc byStart(track: var seq[Clip]) =
+  ## A track's last clip is taken to end it, and its transitions are checked
+  ## against its clips in order, so one listed out of order is put right.
+  if not track.isSorted(proc (a, b: Clip): int = cmp(a.start, b.start)):
+    track.sort(proc (a, b: Clip): int = cmp(a.start, b.start))
 
 proc parseClip(node: JsonNode, interner: var StringInterner,
     effects: var seq[Actions], index: var EffectIndex, memo: var EffectMemo): Clip
@@ -160,6 +166,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
       var track: seq[Clip]
       for videoNode in trackNode:
         track.add(parseClip(videoNode, interner, result.effects, effectIndex, effectMemo))
+      track.byStart()
       result.v.add track
 
   # Parse audio tracks
@@ -171,6 +178,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
       var track: seq[Clip]
       for audioNode in trackNode:
         track.add(parseClip(audioNode, interner, result.effects, effectIndex, effectMemo))
+      track.byStart()
       result.a.add track
 
   # Subtitle streams carried through the cuts, indexed like the sources'
@@ -183,6 +191,7 @@ proc parseV3*(jsonNode: JsonNode, interner: var StringInterner): v3 {.raises: [A
       var track: seq[Clip]
       for clipNode in trackNode:
         track.add(parseClip(clipNode, interner, result.effects, effectIndex, effectMemo))
+      track.byStart()
       result.s.add track
 
   let cNode = jsonNode{"c"}
