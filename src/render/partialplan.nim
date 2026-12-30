@@ -175,8 +175,11 @@ proc keyDtsLead(input: InputContainer, stream: ptr AVStream,
 
 proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
     codecId: AVCodecID, annexB: bool):
-    tuple[keyframes: seq[int64], sourceEnd: int64, steady: bool] =
+    tuple[keyframes: seq[int64], sourceEnd: int64, steady, oneLead: bool] =
   ## `steady` is whether every frame from the first to the last has one packet.
+  ## `oneLead` is whether every keyframe's DTS is as far ahead of its PTS.
+  var lead = low(int64)
+  result.oneLead = true
   let start = input.startPts(stream)
   var frames: seq[int64]
   while av_read_frame(input.formatContext, input.packet) >= 0:
@@ -185,6 +188,10 @@ proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
       let frame = frameAt(packet.pts - start, stream.time_base, fps)
       result.sourceEnd = max(result.sourceEnd, frame + 1)
       frames.add frame
+      if (packet.flags and AV_PKT_FLAG_KEY) != 0 and packet.dts != AV_NOPTS_VALUE:
+        let l = av_rescale_q(packet.pts - packet.dts, stream.time_base, av_inv_q(fps))
+        if lead != low(int64) and l != lead: result.oneLead = false
+        lead = l
       if (packet.flags and AV_PKT_FLAG_KEY) != 0 and
           packetIsCopyBoundary(codecId, packet.data, packet.size.int, annexB):
         result.keyframes.add frame
@@ -287,12 +294,16 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   if codecId.isNalCodec:
     let header = sourceHeader(input, stream, codecId)
     annexB = header.len > 0 and isAnnexB(addr header[0], header.len)
-  let (keyframes, sourceEnd, steady) = scanGops(input, stream, tl.tb, codecId,
-    annexB)
+  let (keyframes, sourceEnd, steady, oneLead) = scanGops(input, stream, tl.tb,
+    codecId, annexB)
   # Matroska gives a variable frame rate's nominal rate as its average. Copied
   # packets keep their own times, which then collide with re-encoded frames'.
   if not steady:
     skip "the source's frame rate varies"
+  # Copied GOPs are given the first keyframe's lead. A file joined from two
+  # encodes can lead by more later on, and the muxer refuses those packets.
+  if not oneLead:
+    skip "the source's keyframes lead their decode times by different amounts"
   for clip in parts:
     if clip.offset < 0 or clip.offset >= sourceEnd or
         clip.offset + clip.dur > sourceEnd + 1:
