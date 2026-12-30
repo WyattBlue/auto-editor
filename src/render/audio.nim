@@ -1385,24 +1385,29 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
       let capture = beginLoudnormCapture()
       let firstPass = &"i={norm.i}:lra={norm.lra}:tp={norm.tp}:offset={norm.gain}:print_format=json"
       var analysisGraph = newGraph()
-      let analysisSrc = analysisGraph.add("abuffer", bufferArgs)
-      let analysisFilter = analysisGraph.add("loudnorm", firstPass)
-      let analysisSink = analysisGraph.add("abuffersink")
-      analysisGraph.linkNodes(analysisSrc, analysisFilter, analysisSink).configure()
+      # A source that fails to decode raises from the producer. The capture
+      # is the process's one: left active, it would refuse every later
+      # render in a program that outlives this one.
+      try:
+        let analysisSrc = analysisGraph.add("abuffer", bufferArgs)
+        let analysisFilter = analysisGraph.add("loudnorm", firstPass)
+        let analysisSink = analysisGraph.add("abuffersink")
+        analysisGraph.linkNodes(analysisSrc, analysisFilter, analysisSink).configure()
 
-      block:
-        let produce = newTimelineProducer()
-        for chunk in produce():
-          var f = chunkToFltpFrame(chunk, tl.layout, sr, fltpPts)
-          analysisGraph.push(f)
-          av_frame_free(addr f)
-          while analysisGraph.pullTransient() != nil:
-            discard
-      analysisGraph.flush()
-      while analysisGraph.pullTransient() != nil:
-        discard
-      analysisGraph.cleanup()
-      endLoudnormCapture(capture)
+        block:
+          let produce = newTimelineProducer()
+          for chunk in produce():
+            var f = chunkToFltpFrame(chunk, tl.layout, sr, fltpPts)
+            analysisGraph.push(f)
+            av_frame_free(addr f)
+            while analysisGraph.pullTransient() != nil:
+              discard
+        analysisGraph.flush()
+        while analysisGraph.pullTransient() != nil:
+          discard
+      finally:
+        analysisGraph.cleanup()
+        endLoudnormCapture(capture)
 
       var measuredI = norm.i
       var measuredLRA = norm.lra
