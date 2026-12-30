@@ -352,7 +352,11 @@ proc initPartialEncoder(video: VideoSettings, par: ptr AVCodecParameters,
   encoder.priv_data.setOpt("forced-idr", 1)
   if codecId == ID_HEVC:
     # As in a full render: QuickTime can't seek to an open GOP's leading frames.
-    encoder.priv_data.setOpt("x265-params", "log-level=error:open-gop=0")
+    # x265 leads its DTS by two frames for a B-pyramid, even with the one
+    # B-frame it's given here: more than the copied GOPs beside it leave.
+    let pyramid = (if par.video_delay < 2: ":b-pyramid=0" else: "")
+    encoder.priv_data.setOpt("x265-params",
+      "log-level=error:open-gop=0" & pyramid)
   encoder.open()
   return encoder
 
@@ -522,6 +526,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     var emitted = 0'i64
     var recvRun = 0
     var reorderFrames = 0'i64
+    var runLead = 0'i64
     var encoded: Deque[(ptr AVPacket, int64)] # received, awaiting their turn
     var ready: Deque[(ptr AVPacket, int64)]
 
@@ -553,6 +558,12 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         # collide with the first of the GOP copied after it.
         outPacket.dts = spans[runFirst[recvRun]].outStart -
           max(reorderFrames, sourceDelay) + k
+      elif outPacket.dts != AV_NOPTS_VALUE and outPacket.pts != AV_NOPTS_VALUE:
+        # A run's first packet is its first frame. An encoder that leads by
+        # less than the copied GOPs do would have its last packets land on
+        # the first of the GOP copied after it.
+        if k == 0: runLead = outPacket.pts - outPacket.dts
+        outPacket.dts -= max(0'i64, sourceDelay - runLead)
       outPacket.stream_index = outputStream.index
       if isNal:
         outPacket.normalizeLengthPrefixed(
@@ -732,7 +743,6 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     var sawDts = false
     var undated: seq[ptr AVPacket] # leading packets awaiting a DTS
     let frameDuration = max(1'i64, av_rescale_q(1, frameTb, stream.time_base))
-    let reorderDelay = max(stream.codecpar.video_delay.int64, 0)
 
     template queueCopied(p: ptr AVPacket) =
       if retime and p.time_base != frameTb:
@@ -828,7 +838,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         # decode order avoids carrying CRA/RASL preroll offsets across an
         # edit boundary and matches the encoder's configured reorder delay.
         outPacket.pts = span.outStart + sourceFrame - span.srcStart
-        outPacket.dts = span.outStart - reorderDelay + copied
+        outPacket.dts = span.outStart - sourceDelay + copied
         outPacket.duration = 1
         outPacket.time_base = frameTb
         inc copied
