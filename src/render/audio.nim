@@ -974,11 +974,13 @@ proc loudnormOutToChunk(outF: ptr AVFrame, channels: int): seq[int16] =
 
 proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, layerIndices: seq[
     int], norm: Norm,
-    cache: MediaCache = nil, fromSample = 0, stop: ptr Atomic[bool] = nil):
+    cache: MediaCache = nil, fromSample = 0, stop: ptr Atomic[bool] = nil,
+    closers: ptr seq[proc() {.closure.}] = nil):
     iterator(): (ptr AVFrame, int64) =
   ## Samples from `fromSample` on (normalizing measures the whole timeline,
   ## so it needs 0). A set `stop` ends the iterator at its next call, freeing
-  ## what it holds.
+  ## what it holds. An iterator dropped partway frees nothing, so `closers`
+  ## is given a proc that closes its sources, for a caller that may drop it.
   # What this returns outlives the call, and capturing a timeline would copy
   # it whole. So it is borrowed, by a pointer the caller takes: the address of
   # a `v3` parameter can be that of a temporary made for the call. The caller
@@ -987,6 +989,11 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
 
   # Paths are interned, so a path's pointer names its getter without a copy.
   var samples: Table[(ptr string, int16), Getter]
+  proc closeGetters() =
+    for getter in samples.values:
+      getter.close()
+    samples.clear()
+  if closers != nil: closers[].add closeGetters
   let targetChannels = tl.layout.nb_channels
   let tb = tl.tb
   let sr = tl.sr
@@ -1353,9 +1360,7 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
     rechunkBuf.setLen(keep)
 
   return iterator(): (ptr AVFrame, int64) =
-    defer:
-      for getter in samples.values:
-        getter.close()
+    defer: closeGetters()
 
     var gainLinear = 1.0'f64
     var loudnormGraph: Graph

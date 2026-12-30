@@ -996,8 +996,12 @@ proc close*(self: OutputContainer) =
   close(self.formatCtx)
 
 proc abandon*(self: OutputContainer) =
-  ## Free a container that was never started, writing nothing.
+  ## Free a container without finishing its file: one that was never started,
+  ## or one an error stopped partway, whose file is left as far as it got.
   av_packet_free(addr self.packet)
+  if self.formatCtx.pb != nil and
+      (self.formatCtx.oformat.flags and AVFMT_NOFILE) == 0:
+    discard avio_closep(addr self.formatCtx.pb)
   avformat_free_context(self.formatCtx)
 
 

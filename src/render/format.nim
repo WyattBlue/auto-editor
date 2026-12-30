@@ -1,4 +1,4 @@
-import std/[algorithm, heapqueue, options, sequtils, sets, strformat, strutils]
+import std/[algorithm, atomics, heapqueue, options, sequtils, sets, strformat, strutils]
 from std/math import round
 import ../[action, av, ffmpeg, license, log, media, timeline]
 import ../util/[bar, rational, rules]
@@ -89,7 +89,7 @@ proc checkAudioCtx(ctx: ptr AVCodecContext, rate: cint) =
   error &"samplerate '{rate}' not allowed for {ctx.codec.name}."
 
 proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mainArgs,
-    video: VideoSettings, cache: MediaCache):
+    video: VideoSettings, cache: MediaCache, stop: ptr Atomic[bool]):
     tuple[stream: ptr AVStream, packets: iterator(): (ptr AVPacket, int64)] =
   let encoder = initCodec(video.codec)
   if encoder == nil:
@@ -101,7 +101,7 @@ proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mai
 
   (result.stream, result.packets) =
     makePartialLossless(output, tl, args, video, cache, spans, keyframes,
-      encoder.id)
+      encoder.id, stop)
 
 proc dropUndecodableAudio*(tl: var v3, cache: MediaCache) =
   ## A timeline can name an audio stream this build has no decoder for: the
@@ -177,6 +177,16 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
     options.add("loop", "0")
 
   var output = openWrite(outputPath, rules.format)
+  # An error or a cancel would leave the file open, in a program that goes
+  # on to the next job. Last of the defers to run: the encoder threads have
+  # stopped by then.
+  var written = false
+  defer:
+    if not written: output.abandon()
+  # An audio iterator dropped partway doesn't close its sources itself.
+  var audioClosers: seq[proc() {.closure.}]
+  defer:
+    for closer in audioClosers: closer()
   output.options = options
   output.streaming = args.fragmented and not args.noFragmented
 
@@ -199,6 +209,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   var vEncCtx: ptr AVCodecContext = nil
   var vOutStream: ptr AVStream = nil
+  var stopVideo: Atomic[bool]
   var videoFrameIter: iterator(): (ptr AVFrame, float64) =
     iterator(): (ptr AVFrame, float64) =
       return
@@ -209,11 +220,13 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   if renderVideo:
     (vOutStream, videoPacketIter) =
-      output.makePartialLosslessVideo(addr renderTl, args, video, cache)
+      output.makePartialLosslessVideo(addr renderTl, args, video, cache,
+        addr stopVideo)
     partialLosslessVideo = vOutStream != nil
     if not partialLosslessVideo:
       (vEncCtx, vOutStream, videoFrameIter) =
-        makeNewVideoFrames(output, addr renderTl, args, video, cache)
+        makeNewVideoFrames(output, addr renderTl, args, video, cache,
+          stop = addr stopVideo)
 
   var audioStreams: seq[ptr AVStream] = @[]
   var audioEncoders: seq[ptr AVCodecContext] = @[]
@@ -250,7 +263,8 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
       let frameSize = if aEncCtx.frame_size > 0: aEncCtx.frame_size else: 1024
       let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], addr renderTl,
-          frameSize, toSeq(0 ..< tl.a.len), audio.normalize, cache)
+          frameSize, toSeq(0 ..< tl.a.len), audio.normalize, cache,
+          closers = addr audioClosers)
       audioFrameIters.add(audioFrameIter)
   elif includeAudio:
     # Create separate streams for each timeline layer
@@ -283,13 +297,27 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
         let frameSize = if aEncCtx.frame_size > 0: aEncCtx.frame_size else: 1024
         let audioFrameIter = makeAudioFrames(encoder.supportedSampleFmts[0], addr renderTl,
-            frameSize, @[i], audio.normalize, cache)
+            frameSize, @[i], audio.normalize, cache,
+            closers = addr audioClosers)
         audioFrameIters.add(audioFrameIter)
 
   defer:
     avcodec_free_context(addr vEncCtx)
     for aEncCtx in audioEncoders:
       avcodec_free_context(addr aEncCtx)
+  # A video iterator dropped partway keeps its sources open. Stopped, it
+  # ends at its next call and closes them. One that raised has done so, and
+  # raises again.
+  defer:
+    if not written:
+      stopVideo.store(true)
+      try:
+        if videoPacketIter != nil and not finished(videoPacketIter):
+          discard videoPacketIter()
+        if videoFrameIter != nil and not finished(videoFrameIter):
+          discard videoFrameIter()
+      except AutoEditorError:
+        discard
 
   # Setup subtitle streams
   var subtitleStreams: seq[ptr AVStream] = @[]
@@ -652,4 +680,5 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
     var encoder = ctx
     avcodec_free_context(addr encoder)
 
+  written = true
   output.close()

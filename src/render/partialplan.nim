@@ -1,4 +1,4 @@
-import std/[algorithm, deques, strformat, strutils]
+import std/[algorithm, atomics, deques, strformat, strutils]
 from std/math import round
 import ../[action, av, ffmpeg, log, timeline]
 import ../util/rational
@@ -367,8 +367,10 @@ func holdsFrames(tb, frameTb: AVRational): bool =
 
 proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     args: mainArgs, video: VideoSettings, cache: MediaCache,
-    spans: seq[SmartSpan], keyframes: seq[int64], codecId: AVCodecID):
+    spans: seq[SmartSpan], keyframes: seq[int64], codecId: AVCodecID,
+    stop: ptr Atomic[bool] = nil):
     (ptr AVStream, iterator(): (ptr AVPacket, int64)) =
+  ## A set `stop` ends the iterator at its next call, freeing what it holds.
   # What this returns outlives the call, and capturing a timeline would copy
   # it whole. So it is borrowed, by a pointer the caller takes: the address of
   # a `v3` parameter can be that of a temporary made for the call. The caller
@@ -458,7 +460,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     if span.rendered: blends.add span.srcStart .. span.srcEnd - 1
   if blends.len > 0:
     (blendEncoder, _, blended) = makeNewVideoFrames(output, timeline,
-      args, video, cache, only = blends, encode = false)
+      args, video, cache, only = blends, encode = false, stop = stop)
 
   debug &"Using {label} partial-lossless rendering: copying " &
     &"{stats.copiedFrames}/{tl.len} frames across {spans.len} spans " &
@@ -768,6 +770,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     while true:
       if ready.len > 0:
         yield ready.popFirst()
+        if stop != nil and stop[].load(): break
         continue
       if spanIndex >= spans.len:
         break
