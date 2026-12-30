@@ -1,7 +1,7 @@
 import std/[json, os, sequtils, strformat, strutils, sysrand, tables]
 import ../[action, log, media, timeline]
 import ../lib/[aspect, clock, dnorm16]
-import ../util/[color, rational, xml]
+import ../util/[color, rational, speedmap, xml]
 import ./mlt
 
 proc genUuid*(): string =
@@ -83,13 +83,13 @@ proc addWarpedProducers(k: var Kdenlive, tl: v3, clips: seq[Clip],
       let clip = clips[clipIdx]
       let path = $clip.src[]
 
-      var speedVal = 1.0
+      # All of a clip's speeds multiply, as its length and offset reckon;
+      # the last says whether pitch is kept, as in the Shotcut export.
+      let speedVal = initSpeedMap(tl.effects[clip.effects]).mean
       var warpPitch = false
       for effect in tl.effects[clip.effects]:
         if effect.kind == actSpeed:
-          speedVal = effect.val
           warpPitch = not effect.varispeed
-          break
 
       let prod = element("producer", {
         "id": k.warpedProducerId(w, i),
