@@ -28,6 +28,11 @@ type Clip* = object
   stream*: int16
   effects*: uint32 # Reference to global effects in Timeline.
 
+func offsetMovedBy*(clip: Clip, effects: Actions, by: int64): int64 =
+  ## `clip`'s offset once its start has moved `by` frames. A hold's offset is
+  ## the frame it holds, which is the same wherever the clip starts.
+  if effects.hasHold: clip.offset else: clip.offset + by
+
 type Caption* = object
   ## A cue shown from `start` for `dur` timeline frames.
   start*: int64
@@ -655,7 +660,7 @@ proc sliceClip*(tl: var v3, index: var EffectIndex, map: SpeedMap, clip: Clip,
   result.start = lo
   result.dur = hi - lo
   if not map.ramp:
-    result.offset = clip.offset + (lo - clip.start)
+    result.offset = clip.offsetMovedBy(tl.effects[clip.effects], lo - clip.start)
     return
   if lo == clip.start and hi == clip.start + clip.dur:
     return
@@ -854,8 +859,9 @@ proc bakeTransitions*(source: v3): v3 =
       if plan[i].incoming >= 0:
         let t = transitions[plan[i].incoming]
         let before = (if t.alignment == taCenter: t.dur div 2 else: 0'i64)
+        clip.offset = max(0'i64,
+          clip.offsetMovedBy(tl.effects[clip.effects], -before))
         clip.start -= before
-        clip.offset = max(0'i64, clip.offset - before)
         clip.dur += before
         # A window blends the clip in by itself.
         if isVideo:
@@ -893,7 +899,8 @@ proc bakeTransitions*(source: v3): v3 =
             part = tl.sliceClip(effectIndex, speedMap, original, lo, hi)
           else:
             part.start = lo
-            part.offset = clip.offset + (lo - clip.start)
+            part.offset = clip.offsetMovedBy(tl.effects[clip.effects],
+              lo - clip.start)
             part.dur = hi - lo
           if fadeIn:
             part.effects = tl.withRamp(rampCache, effectIndex, part.effects,
