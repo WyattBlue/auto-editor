@@ -34,10 +34,11 @@ proc parameterSetsToAvcc*(data: ptr uint8, size: int): seq[uint8] =
     result.appendNal(bytes, pos, pos + nalLen)
     pos += nalLen
 
-func h264IsCopyBoundary*(data: ptr uint8, size: int): bool =
+func h264IsCopyBoundary*(data: ptr uint8, size: int, annexB: bool): bool =
+  ## `annexB` is the source's framing, which the packet can't tell: a first
+  ## NAL of 256 to 511 bytes has a length that reads as a start code.
   let bytes = cast[ptr UncheckedArray[uint8]](data)
   var pos = 0
-  let annexB = size >= 3 and startCodeLen(bytes, size, 0) > 0
   while pos < size:
     if annexB:
       let codeLen = startCodeLen(bytes, size, pos)

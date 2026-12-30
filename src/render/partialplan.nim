@@ -118,13 +118,14 @@ proc supportsStream(input: InputContainer, stream: ptr AVStream,
   else:
     false
 
-proc packetIsCopyBoundary(codecId: AVCodecID, data: ptr uint8, size: int): bool =
+proc packetIsCopyBoundary(codecId: AVCodecID, data: ptr uint8, size: int,
+    annexB: bool): bool =
   ## FFmpeg's AV1 parser marks only independently decodable packets as key.
   ## VP9's container flag is less strict, so also inspect its frame header.
   if codecId == ID_H264:
-    h264IsCopyBoundary(data, size)
+    h264IsCopyBoundary(data, size, annexB)
   elif codecId == ID_HEVC:
-    hevcIsCopyBoundary(data, size)
+    hevcIsCopyBoundary(data, size, annexB)
   elif codecId == ID_VP9:
     vp9IsKeyframe(data, size)
   elif codecId == ID_AV1:
@@ -173,7 +174,7 @@ proc keyDtsLead(input: InputContainer, stream: ptr AVStream,
     if found: break
 
 proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
-    codecId: AVCodecID):
+    codecId: AVCodecID, annexB: bool):
     tuple[keyframes: seq[int64], sourceEnd: int64, steady: bool] =
   ## `steady` is whether every frame from the first to the last has one packet.
   let start = input.startPts(stream)
@@ -185,7 +186,7 @@ proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
       result.sourceEnd = max(result.sourceEnd, frame + 1)
       frames.add frame
       if (packet.flags and AV_PKT_FLAG_KEY) != 0 and
-          packetIsCopyBoundary(codecId, packet.data, packet.size.int):
+          packetIsCopyBoundary(codecId, packet.data, packet.size.int, annexB):
         result.keyframes.add frame
     av_packet_unref(packet)
 
@@ -282,7 +283,12 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
   if stream.codecpar.field_order notin [0.cint, 1]:
     skip "the source is interlaced"
 
-  let (keyframes, sourceEnd, steady) = scanGops(input, stream, tl.tb, codecId)
+  var annexB = false
+  if codecId.isNalCodec:
+    let header = sourceHeader(input, stream, codecId)
+    annexB = header.len > 0 and isAnnexB(addr header[0], header.len)
+  let (keyframes, sourceEnd, steady) = scanGops(input, stream, tl.tb, codecId,
+    annexB)
   # Matroska gives a variable frame rate's nominal rate as its average. Copied
   # packets keep their own times, which then collide with re-encoded frames'.
   if not steady:
@@ -818,7 +824,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         # GOP: reordering can place an in-range picture after this one.
         let atBoundary = codecId != ID_HEVC or
           packetIsCopyBoundary(codecId, sourcePacket.data,
-            sourcePacket.size.int)
+            sourcePacket.size.int, sourceAnnexB)
         av_packet_unref(sourcePacket)
         if atBoundary:
           endCopy()
@@ -828,7 +834,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
         continue
       if first and ((sourcePacket.flags and AV_PKT_FLAG_KEY) == 0 or
           not packetIsCopyBoundary(codecId, sourcePacket.data,
-            sourcePacket.size.int)):
+            sourcePacket.size.int, sourceAnnexB)):
         av_packet_unref(sourcePacket)
         continue
       let isFirst = first

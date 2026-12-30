@@ -144,14 +144,15 @@ proc annexBToHvcC*(data: ptr uint8, size: int): seq[uint8] =
 func hevcNalIsCopyBoundary*(typ: int): bool =
   typ in 16..20
 
-func hevcIsCopyBoundary*(data: ptr uint8, size: int): bool =
+func hevcIsCopyBoundary*(data: ptr uint8, size: int, annexB: bool): bool =
   ## Only closed HEVC random-access pictures are safe splice boundaries. CRA
   ## (type 21) may be followed in decode order by RASL pictures that display
   ## before it, so treating CRA as a complete-GOP boundary can drop frames.
+  ## `annexB` is the source's framing, which the packet can't tell: a first
+  ## NAL of 256 to 511 bytes has a length that reads as a start code.
   if data == nil or size <= 0:
     return false
   let bytes = cast[ptr UncheckedArray[uint8]](data)
-  let annexB = size >= 3 and startCodeLen(bytes, size, 0) > 0
   var pos = 0
   while pos < size:
     if annexB:
