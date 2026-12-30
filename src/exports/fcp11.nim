@@ -29,7 +29,9 @@ func getColorspace(mi: MediaInfo): string {.raises: [].} =
     return "6-1-6 (Rec. 601 NTSC)"
   if s.color_primaries == 9: # "bt2020"
     # See: https://video.stackexchange.com/questions/22059/how-to-identify-hdr-video
-    if s.color_transfer == 16 or s.color_transfer == 18: # "smpte2084" "arib-std-b67"
+    if s.color_transfer == 16: # "smpte2084"
+      return "9-16-9 (Rec. 2020 PQ)"
+    if s.color_transfer == 18: # "arib-std-b67"
       return "9-18-9 (Rec. 2020 HLG)"
     return "9-1-9 (Rec. 2020)"
 
