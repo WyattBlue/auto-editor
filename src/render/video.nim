@@ -710,16 +710,16 @@ proc makeSolid(width: cint, height: cint, color: RGBColor,
   let uData: ptr uint8 = frame.data[1]
   let uLinesize: cint = frame.linesize[1]
 
-  for y in 0 ..< (height div 2):
+  for y in 0 ..< ((height + 1) div 2):
     memset(cast[pointer](cast[int](uData) + y.int * uLinesize.int),
-      uValue.cint, csize_t((width div 2)))
+      uValue.cint, csize_t((width + 1) div 2))
 
   let vData: ptr uint8 = frame.data[2]
   let vLinesize: cint = frame.linesize[2]
 
-  for y in 0 ..< (height div 2):
+  for y in 0 ..< ((height + 1) div 2):
     memset(cast[pointer](cast[int](vData) + y.int * vLinesize.int),
-      vValue.cint, csize_t((width div 2)))
+      vValue.cint, csize_t((width + 1) div 2))
 
   return frame
 

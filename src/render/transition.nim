@@ -8,6 +8,7 @@
 
 import std/[atomics, cpuinfo, locks, typedthreads]
 from std/math import PI, arcsin, arctan2, ceil, cos, exp, floor, pow, round, sin, sqrt, tan
+import ../log
 import ../lib/transitions
 
 type
@@ -624,8 +625,8 @@ proc render*(kind: TransitionKind, a, b, under: Img, p: float32, frame,
   let (w, h) = (a.w, a.h)
   # Some kinds read the pictures by index without clamping, so a smaller one
   # would be read past its end.
-  doAssert b.w == w and b.h == h and under.w == w and under.h == h,
-    "transition pictures differ in size"
+  if b.w != w or b.h != h or under.w != w or under.h != h:
+    error "transition pictures differ in size"
   let (fw, fh) = (w.float32, h.float32)
   let e = easeInOut(p)
   let fseed = seed + uint32(frame) * 7919'u32
