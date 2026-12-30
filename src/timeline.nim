@@ -1,7 +1,7 @@
 import std/[algorithm, options, os, sets, strformat, tables]
 from std/math import round, ceil, exp, sin, PI
 import ./[action, av, ffmpeg, log, media, wavutil]
-import ./lib/[cliputil, lang, paths, transitions]
+import ./lib/[cliputil, lang, transitions]
 import ./util/[color, parse, rational, speedmap]
 
 type v1* = object
@@ -928,24 +928,23 @@ proc bakeTransitions*(source: v3): v3 =
   result.vt.setLen(0)
   result.at.setLen(0)
 
-func stem(path: string): string =
-  agSplitFile(path).name
-
 proc setStreamTo0*(tl: var v3, interner: var StringInterner) =
   var createdDirs = initHashSet[string]()
   var made = initHashSet[string]()
 
   proc makeTrack(i: int32, path: string): string =
-    let folder: string = path.parentDir / (path.stem & "_tracks")
+    # Named with the extension: shot.mov and shot.mkv in one folder would
+    # otherwise share their tracks, in this export and across later ones.
+    let name = path.extractFilename
+    let folder: string = path.parentDir / (name & "_tracks")
     if folder notin createdDirs:
       try:
         createDir(folder)
-      except OSError:
-        removeDir(folder)
-        createDir(folder)
+      except OSError as e:
+        error &"Could not create {folder}: {e.msg}"
       createdDirs.incl folder
 
-    result = folder / &"{path.stem}_{i}.wav"
+    result = folder / &"{name}_{i}.wav"
     if not made.containsOrIncl(result):
       transcodeAudio(path, result, i)
 
