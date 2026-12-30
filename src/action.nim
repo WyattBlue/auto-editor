@@ -2268,7 +2268,7 @@ when not defined(nimscript):
     else: int(cast[ptr uint16](int(a))[])
 
   func firstIsLoop*(a: Actions): bool =
-    ## True if the action list begins with `loop`. `parseActions` canonicalizes
+    ## True if the action list begins with `loop`. `newActions` canonicalizes
     ## `loop` to a single token at the front, so this O(1) header read replaces
     ## scanning a clip's effects for actLoop on every frame.
     if a.len == 0: return false
@@ -2319,9 +2319,16 @@ when not defined(nimscript):
     hash(toOpenArray(p, 0, a.len - 1))
 
   proc newActions*(list: openArray[Action]): Actions =
+    ## `loop` is a per-clip flag, not an ordered effect: any number of them
+    ## become one at the front, where `firstIsLoop` looks, however the list
+    ## was written.
     if list.len == 0: return aNil
     var total = 0
+    var hasLoop = false
     for a in list:
+      if a.kind == actLoop:
+        if hasLoop: continue
+        hasLoop = true
       # Sizing only reads the action, so it goes by address, not a copy.
       var c = Codec[cmSize](pos: 1)
       c.code((addr a)[])
@@ -2339,11 +2346,17 @@ when not defined(nimscript):
     cast[ptr uint16](p)[] = uint16(total)
     let base = cast[ptr UncheckedArray[uint8]](cast[int](p) + sizeof(uint16))
     var i = 0
-    for a in list:
+    template write(a: Action) =
       base[i] = uint8(ord(a.kind))
       var c = Codec[cmWrite](base: base, head: i, pos: i + 1)
       c.code((addr a)[])
       i = c.pos
+    for a in list:
+      if a.kind == actLoop:
+        write(a)
+        break
+    for a in list:
+      if a.kind != actLoop: write(a)
     Actions(cast[int](p))
 
   func isIdentity(a: Action): bool =
@@ -2421,11 +2434,9 @@ when not defined(nimscript):
               action.easeDur = pendDur
           list.add action
 
-    # Canonicalize `loop`: it's a per-clip flag, not an ordered effect, so any
-    # number of `loop` tokens collapse into a single one at the front. This
-    # lets `firstIsLoop` answer in O(1) instead of rescanning a clip's effects
-    # for actLoop every frame. The rest are simplified as neighbors once the
-    # loops are out from between them.
+    # `loop` is a per-clip flag, which `newActions` puts at the front. The
+    # rest are simplified as neighbors once the loops are out from between
+    # them.
     var pruned: seq[Action]
     var hasLoop = false
     for a in list:
