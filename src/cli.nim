@@ -39,8 +39,8 @@ type CliOption* = enum
   coNone, coIsDebug, coSplitWords, coLanguage, coFormat, coOutput, coTranslate, coQueue,
     coPrompt, coThreads, coThreshold, coIsJson, coEncoders, coDecoders, coCodecs, coEdit,
     coTimebase, coDisplay, coNoCache, coAsJson, coShell, coWhenActive, coWhenInactive, coMargin,
-    coIntroMargin, coOutroMargin, coSmooth, coTransition, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
-    coVideoSpeed, coPremiere, coResolve, coFinalCutPro, coShotcut, coKdenlive, coExport,
+    coIntroMargin, coOutroMargin, coSmooth, coTransition, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker,
+    coPremiere, coResolve, coFinalCutPro, coShotcut, coKdenlive, coExport,
     coFrameRate, coSampleRate, coResolution, coBackground, coYtDlpLocation,
     coOutputFormat, coYtDlpExtras, coProgress, coQuiet, coPreview, coVn, coAn, coSn,
     coDn, coFaststart, coNoFaststart, coFragmented, coNoFragmented, coChapters,
@@ -210,12 +210,6 @@ COLOR is one of: blue (default), red, orange, yellow, green, cyan, purple, pink,
 Examples:
   --marker 30sec,Intro
   --marker 60sec..90sec,Q&A,green,Questions, then answers"""),
-  OptDef(names: "--silent-speed", c: cEdit, datum: coSilentSpeed, metavar: "NUM",
-    hidden: true,
-    help: "[Deprecated] Set speed of inactive segments to NUM. (default is 99999)"),
-  OptDef(names: "--video-speed", c: cEdit, datum: coVideoSpeed, metavar: "NUM",
-    hidden: true,
-    help: "[Deprecated] Set speed of active segments to NUM. (default is 1)"),
 
   OptDef(names: "-exp, --export-to-premiere", kind: Special, datum: coPremiere,
       hidden: true),

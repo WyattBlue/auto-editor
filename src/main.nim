@@ -459,8 +459,8 @@ proc setLabeledEdit(args: var mainArgs, label: int, expr: EditExpr) =
 
 const mainArgumentOptions = {
   coEdit, coWhenActive, coWhenInactive, coMargin, coIntroMargin, coOutroMargin,
-  coSmooth, coTransition, coOutput, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker, coSilentSpeed,
-  coVideoSpeed, coExport, coTimebase, coFrameRate, coSampleRate, coResolution,
+  coSmooth, coTransition, coOutput, coCutOut, coAddIn, coSetSpeed, coSetAction, coMarker,
+  coExport, coTimebase, coFrameRate, coSampleRate, coResolution,
   coBackground,
   coYtDlpLocation, coOutputFormat, coYtDlpExtras, coProgress, coVcodec,
   coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coScale, coFont, coAcodec,
@@ -583,12 +583,6 @@ judge making cuts.
       let rest = extractAdds(key, 1, -1, args)
       if rest.strip() != "":
         replaceAction(args.whenActive, parseActions(rest))
-    of coSilentSpeed:
-      replaceAction(args.whenInactive,
-        actionFromUserSpeed(parseSpeed(key, expectingKey)))
-    of coVideoSpeed:
-      replaceAction(args.whenActive,
-        actionFromUserSpeed(parseSpeed(key, expectingKey)))
     of coAddIn, coCutOut, coSetSpeed:
       args.addRange(expecting, key, expectingKey)
       moreRanges = expecting
