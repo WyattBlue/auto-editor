@@ -7,7 +7,7 @@
 import std/tables
 import std/macros except error
 import ../log
-import ../lib/xmllexer
+import ../lib/[paths, xmllexer]
 
 type
   XmlAttributes* = seq[(string, string)]
@@ -203,9 +203,10 @@ proc writeXml*(root: XmlNode, output: string) {.raises: [AutoEditorError].} =
     w.write(root, 0, true, false)
     f.write w.buf
   except IOError:
-    error "Cannot write to: " & output
-  finally:
     f.close()
+    error "Cannot write to: " & output
+  try: f.closeChecked()
+  except IOError: error "Cannot write to: " & output
 
 # As in std/xmlparser: deeper documents could exhaust the stack.
 const xmlMaxDepth = 256

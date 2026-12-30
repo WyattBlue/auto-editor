@@ -123,3 +123,25 @@ func downloadName*(url: string): string =
   result = readable
   for i in 0 ..< 10:
     result.add hex[int((h shr (60 - 4 * i)) and 15)]
+
+proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+
+proc closeChecked*(f: File) {.raises: [IOError].} =
+  ## `close` ignores what flushing the last buffered chunk says, which is
+  ## where a full disk shows; a short file is all a small one writes.
+  let failed = c_fflush(f) != 0
+  f.close()
+  if failed:
+    raise newException(IOError, "could not write the whole file")
+
+proc writeWhole*(path, text: string) {.raises: [IOError].} =
+  ## `writeFile`, but failing when not all of `text` reached the disk.
+  var f: File
+  if not open(f, path, fmWrite):
+    raise newException(IOError, "cannot open: " & path)
+  try:
+    f.write text
+  except IOError:
+    f.close()
+    raise
+  f.closeChecked()
