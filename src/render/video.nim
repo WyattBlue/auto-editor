@@ -2581,6 +2581,33 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   let vfrPerFrame = float64(vfrParts) * float64(tl.tb.den)
 
   return (encoderCtx, outputStream, iterator(): (ptr AVFrame, float64) =
+    # When it ends or a frame raises. One that raised isn't resumed, and the
+    # scalers each hold a pool of threads.
+    defer:
+      for e in fxGraphs:
+        e.graph.cleanup()
+      fxGraphs.setLen(0)
+      burner.close()
+      for e in mattes.mitems:
+        av_frame_free(addr e.matte)
+      mattes.setLen(0)
+      sws_free_context(addr scaleCtx)
+      sws_free_context(addr padCtx)
+      sws_free_context(addr reformatCtx)
+      sws_free_context(addr zoomCtx)
+      sws_free_context(addr fxConvCtx)
+      sws_free_context(addr overlayCtx)
+      sws_free_context(addr toRgbCtx)
+      sws_free_context(addr fromRgbCtx)
+      av_frame_free(addr frame)
+      av_frame_free(addr lastProcessedFrame)
+      av_frame_free(addr nullFrame)
+      for _, f in decodedCache:
+        var df = f
+        av_frame_free(addr df)
+      decodedCache.clear()
+      if keep == nil: sources.close()
+      debug &"Total frames avoided decoding via seeks: {framesSaved}"
     # The frame being built starts `pos` timeline frames in, during timeline
     # frame `index`. At a constant rate it is the video's frame `n`.
     var n = (if vfr: 0'i64 else: clock.firstAt(startIndex))
@@ -2950,28 +2977,4 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
 
       yield (frame, pos)
       if vfr: pos = next
-      else: inc n
-
-    for e in fxGraphs:
-      e.graph.cleanup()
-    fxGraphs.setLen(0)
-    burner.close()
-    for e in mattes.mitems:
-      av_frame_free(addr e.matte)
-    mattes.setLen(0)
-    sws_free_context(addr scaleCtx)
-    sws_free_context(addr padCtx)
-    sws_free_context(addr reformatCtx)
-    sws_free_context(addr zoomCtx)
-    sws_free_context(addr fxConvCtx)
-    sws_free_context(addr overlayCtx)
-    sws_free_context(addr toRgbCtx)
-    sws_free_context(addr fromRgbCtx)
-    av_frame_free(addr frame)
-    av_frame_free(addr lastProcessedFrame)
-    av_frame_free(addr nullFrame)
-    for _, f in decodedCache:
-      var df = f
-      av_frame_free(addr df)
-    if keep == nil: sources.close()
-    debug &"Total frames avoided decoding via seeks: {framesSaved}")
+      else: inc n)
