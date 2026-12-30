@@ -44,35 +44,37 @@ func makeName(mi: MediaInfo, tb: AVRational): string {.raises: [].} =
     return "FFVideoFormat3840x2160p2398"
   return "FFVideoFormatRateUndefined"
 
-proc parseSMPTE*(val: string, fps: AVRational): int =
+func smpteFrames(val: string, fps: AVRational): int {.raises: [ValueError].} =
   if val.len == 0:
     return 0
 
-  try:
-    let isDrop = ';' in val
-    let parts = val.replace(";", ":").split(":")
-    if len(parts) != 4:
-      raise newException(ValueError, "Invalid SMPTE format")
+  let isDrop = ';' in val
+  let parts = val.replace(";", ":").split(":")
+  if len(parts) != 4:
+    raise newException(ValueError, "Invalid SMPTE format")
 
-    let hours = parseInt(parts[0])
-    let minutes = parseInt(parts[1])
-    let seconds = parseInt(parts[2])
-    let frames = parseInt(parts[3])
+  let hours = parseInt(parts[0])
+  let minutes = parseInt(parts[1])
+  let seconds = parseInt(parts[2])
+  let frames = parseInt(parts[3])
 
-    if hours < 0 or minutes < 0 or minutes >= 60 or seconds < 0 or seconds >=
-        60 or frames < 0:
-      raise newException(ValueError, "Invalid SMPTE values")
+  if hours < 0 or minutes < 0 or minutes >= 60 or seconds < 0 or seconds >=
+      60 or frames < 0:
+    raise newException(ValueError, "Invalid SMPTE values")
 
-    let timecodeFps = int(round(fps.num / fps.den))
-    if frames >= timecodeFps:
-      raise newException(ValueError,
-        &"Frame count {frames} exceeds timecode fps {timecodeFps}")
+  let timecodeFps = int(round(fps.num / fps.den))
+  if frames >= timecodeFps:
+    raise newException(ValueError,
+      &"Frame count {frames} exceeds timecode fps {timecodeFps}")
 
-    result = (hours * 3600 + minutes * 60 + seconds) * timecodeFps + frames
-    if isDrop and fps.num mod fps.den != 0:
-      let d = timecodeFps div 15
-      let totalMinutes = hours * 60 + minutes
-      result -= d * (totalMinutes - totalMinutes div 10)
+  result = (hours * 3600 + minutes * 60 + seconds) * timecodeFps + frames
+  if isDrop and fps.num mod fps.den != 0:
+    let d = timecodeFps div 15
+    let totalMinutes = hours * 60 + minutes
+    result -= d * (totalMinutes - totalMinutes div 10)
+
+proc parseSMPTE*(val: string, fps: AVRational): int =
+  try: smpteFrames(val, fps)
   except ValueError as e:
     error &"Cannot parse SMPTE timecode '{val}': {e.msg}"
 
@@ -84,6 +86,21 @@ func timecode(self: MediaInfo): string {.raises: [].} = # In SMPTE
     if v.timecode.len > 0:
       return v.timecode
   return "00:00:00:00"
+
+proc startPoint*(mi: MediaInfo, tb: AVRational): int64 =
+  ## Where the source's start timecode puts its first frame, in `tb`'s
+  ## frames. A timecode counts frames at the source's own rate, which the
+  ## timeline's can differ from. One that can't be read is taken as none:
+  ## bad metadata shouldn't stop an export.
+  let rate =
+    if mi.v.len > 0 and mi.v[0].avg_rate.isValid: mi.v[0].avg_rate
+    else: tb
+  try:
+    av_rescale_q(smpteFrames(mi.timecode, rate).int64, av_inv_q(rate),
+      av_inv_q(tb))
+  except ValueError as e:
+    warning &"Ignoring {mi.path}'s start timecode '{mi.timecode}': {e.msg}"
+    0'i64
 
 func fraction(val: int64, tb: AVRational): string {.raises: [].} =
   if val == 0:
@@ -194,7 +211,7 @@ proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
     ptrToIdx: Table[ptr string, int], clip: Clip, resolve: bool): (XmlNode, int64) =
   ## The clip's element, and its media's start point.
   let i = ptrToIdx.getOrDefault(clip.src)
-  let startPoint = parseSMPTE(sources[i].timecode, tl.tb)
+  let startPoint = sources[i].startPoint(tl.tb)
   let srcDur = int(sources[i].duration * tl.tb)
   let effectGroup = tl.effects[clip.effects]
   let map = initSpeedMap(effectGroup)
@@ -330,7 +347,7 @@ proc fcp11WriteXml*(groupName: string, version: uint8, output: string,
     let hasAudio = (if mi.a.len > 0: "1" else: "0")
     let audioChannels = (if mi.a.len == 0: "2" else: $mi.a[0].channels)
 
-    let startPoint = parseSMPTE(mi.timecode, tl.tb)
+    let startPoint = mi.startPoint(tl.tb)
     let r2 = <>asset(id = id2, name = agSplitFile(mi.path).name,
         start = fraction(startPoint, tl.tb), hasVideo = hasVideo, format = id,
         hasAudio = hasAudio, audioSources = "1",
