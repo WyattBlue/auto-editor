@@ -497,7 +497,14 @@ proc edlRead*(path: string, interner: var StringInterner,
     tb = guessRate(parsed)
     warning &"EDL has no frame rate; assumed {tb.float64:.3f} (set --time-base to override)"
 
-  var im = Importer(base: timecodeBase(tb))
+  let base = timecodeBase(tb)
+  # Only those rates skip timecode numbers. An EDL doesn't state its rate,
+  # so this one was most likely read at the wrong one.
+  if parsed.anyDrop and not (base mod 30 == 0 and tb.den != 1):
+    error &"The EDL's timecode is drop-frame, which needs 29.97 or 59.94 " &
+      &"fps, not {tb.float64:.3f} (set --time-base to override)"
+
+  var im = Importer(base: base)
   for src in sources:
     im.audioStreams[src] = probed[src].a.len
   # The sequence starts on the hour of the first record timecode.
