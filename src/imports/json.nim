@@ -31,11 +31,16 @@ proc frames(node: JsonNode, default: int64, what: string): int64
   if result > maxFrames:
     error &"Invalid {what} json value: too large"
 
-proc byStart(track: var seq[Clip]) =
+proc byStart(track: var seq[Clip]) {.raises: [AutoEditorError].} =
   ## A track's last clip is taken to end it, and its transitions are checked
   ## against its clips in order, so one listed out of order is put right.
   if not track.isSorted(proc (a, b: Clip): int = cmp(a.start, b.start)):
     track.sort(proc (a, b: Clip): int = cmp(a.start, b.start))
+  # Two clips can't share a frame of one track: the later one would cover
+  # the other, and one inside another would end the track early.
+  for i in 1 ..< track.len:
+    if track[i].start < track[i - 1].start + track[i - 1].dur:
+      error &"Clips on one track overlap at {track[i].start}"
 
 proc parseClip(node: JsonNode, interner: var StringInterner,
     effects: var seq[Actions], index: var EffectIndex, memo: var EffectMemo): Clip
