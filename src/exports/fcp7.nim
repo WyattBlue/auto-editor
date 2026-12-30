@@ -431,7 +431,6 @@ type AudioTrackInfo = object
   layerIdx: int         # Index into tl.a
   isStereo: bool        # Stereo source -> exploded track-pair; else mono track
   explodedIndex: int    # currentExplodedTrackIndex (0 or 1); 0 for mono
-  sourceTrackIndex: int # sourcetrack/trackindex into the source file
   firstClipId: int      # clipitem id of this track's first clip
 
 proc planPremiereAudio(tl: v3, ptrToMi: Table[ptr string, MediaInfo],
@@ -442,25 +441,29 @@ proc planPremiereAudio(tl: v3, ptrToMi: Table[ptr string, MediaInfo],
   ## from currentExplodedTrackIndex, so a mono source's second exploded track
   ## would read a non-existent channel and play silent on one side.
   var nextId = firstAudioId
-  var channelOffset = 0
   for layerIdx, alayer in tl.a:
+    # Any clip's, not the first's: that one may be a gap or a silenced hold.
     var channels = 1
-    if alayer.len > 0 and alayer[0].src != nil:
-      let mi = ptrToMi[alayer[0].src]
-      let st = alayer[0].stream.int
-      if st >= 0 and st < mi.a.len:
-        channels = max(1, mi.a[st].channels.int)
+    for aclip in alayer:
+      if aclip.src != nil:
+        channels = max(channels, ptrToMi[aclip.src].channelsOf(aclip.stream))
     let isStereo = channels >= 2
     for explodedIndex in 0 ..< (if isStereo: 2 else: 1):
       result.add AudioTrackInfo(
         layerIdx: layerIdx,
         isStereo: isStereo,
         explodedIndex: explodedIndex,
-        sourceTrackIndex: channelOffset + explodedIndex + 1,
         firstClipId: nextId,
       )
       nextId += alayer.len
-    channelOffset += channels
+
+func sourceTrack(mi: MediaInfo, stream: int16, explodedIndex: int): int =
+  ## A clip's sourcetrack/trackindex: Premiere numbers a file's channels from
+  ## 1 across its audio streams in order. A mono clip on a stereo layer has
+  ## only its one channel to give either exploded track.
+  for s in 0 ..< min(max(stream.int, 0), mi.a.len):
+    result += max(1, mi.a[s].channels.int)
+  result += min(explodedIndex, mi.channelsOf(stream) - 1) + 1
 
 proc premiereWriteAudio(audio: XmlNode, files: var FileDefs, tl: v3,
     ptrToMi: Table[ptr string, MediaInfo],
@@ -538,7 +541,7 @@ proc premiereWriteAudio(audio: XmlNode, files: var FileDefs, tl: v3,
 
         let sourcetrack = newElement("sourcetrack")
         sourcetrack.add elem("mediatype", "audio")
-        sourcetrack.add elem("trackindex", $atrack.sourceTrackIndex)
+        sourcetrack.add elem("trackindex", $src.sourceTrack(aclip.stream, atrack.explodedIndex))
         clipitem.add sourcetrack
 
         let labels = newElement("labels")
