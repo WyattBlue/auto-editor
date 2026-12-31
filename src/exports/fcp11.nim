@@ -304,14 +304,10 @@ proc addTransition(spine: XmlNode, tl: v3, dissolveId: string, t: Transition) =
     tr.add fv
   spine.add tr
 
-proc fcp11WriteXml*(groupName: string, version: uint8, output: string, resolve: bool,
-    tl: v3, probes: Probes) {.raises: [AutoEditorError].} =
-  let verStr =
-    if version == 11: "1.11"
-    elif version == 10: "1.10"
-    else: error &"Unknown FCPXML version: {version} (use 10 for 1.10 or 11 for 1.11)"
+proc fcp11WriteXml*(groupName, output: string, tl: v3, probes: Probes, resolve: bool)
+    {.raises: [AutoEditorError].} =
 
-  let fcpxml = <>fcpxml(version = verStr)
+  let fcpxml = <>fcpxml(version = "1.10")
   let resources = newElement("resources")
   fcpxml.add(resources)
 
@@ -377,7 +373,7 @@ proc fcp11WriteXml*(groupName: string, version: uint8, output: string, resolve: 
       uid = "FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265")
 
   let lib = <>library()
-  let evt = <>event(name = group_name)
+  let evt = <>event(name = groupName)
   let proj = <>project(name = projName)
   # FCP/Resolve sequences only accept "stereo" or "surround"; map any
   # other layout (e.g. "mono", "5.1") to one of these.

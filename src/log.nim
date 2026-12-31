@@ -19,9 +19,8 @@ type
     exAuto, exDefault, exClipSequence, exV1, exV2, exV3, exPremiere,
     exFinalCutPro, exResolve, exShotcut, exKdenlive, exPremiereOtio, exEdl
   ExportSpec* = object
-    kind*: ExportKind
-    name*: string
-    version*: uint8
+    name*: string = "Auto-Editor Media Group"
+    kind*: ExportKind = exAuto
 
 func `$`*(kind: ExportKind): string {.raises: [].} =
   case kind
@@ -107,31 +106,29 @@ type VideoSettings* = object
   profile*: string = ""
   preset*: string = ""
   pixFmt*: string = ""
-  bitrate*: int = -1
-  gop*: int = -1
   scale*: float = 1.0
+  frameRate*: AVRational = AVRational(num: 0, den: 0)
+  bitrate*: int64 = -1
+  gop*: int = -1
   crf*: int8 = -1
   scaleSet*: bool = false
-  frameRate*: AVRational = AVRational(num: 0, den: 0) # 0/0: the timeline's time base
-  vfr*: bool = false # each source frame once, at its own time
+  vfr*: bool = false
 
 type AudioSettings* = object
   codec*: string = "auto"
   layout*: string = ""
-  bitrate*: int = -1
+  bitrate*: int64 = -1
   normalize*: Norm = Norm(kind: nkNull)
 
 type VideoHook* = proc (frame: ptr AVFrame, data: pointer): ptr AVFrame {.nimcall, gcsafe.}
 
 type
   MarkerColor* = enum
-    ## Names every editor's palette has a near match for. Blue, the first,
-    ## is what a marker with none, or one not in the list, gets.
     mcBlue = "blue", mcRed = "red", mcOrange = "orange", mcYellow = "yellow",
     mcGreen = "green", mcCyan = "cyan", mcPurple = "purple", mcPink = "pink",
     mcWhite = "white"
   Marker* = object
-    ## A named point (`dur` 0) or span on the timeline, in timeline frames.
+    ## A named point (dur=0) or span on the timeline.
     start*, dur*: int64
     name*, note*: string
     color*: MarkerColor
@@ -177,9 +174,8 @@ type mainArgs* = object
   whenActive*: Actions = aNil
   labeledEdits*: seq[tuple[label: int, expr: EditExpr]]
   labeledWhens*: seq[tuple[label: int, action: Actions]]
-  `export`*: ExportSpec = ExportSpec(
-    kind: exAuto, name: "Auto-Editor Media Group", version: 11)
-  output*: string = ""
+  `export`*: ExportSpec
+  output*: string
   setAction*: seq[(Actions, TimeSpec, TimeSpec)]
   markers*: seq[SourceMarker] # in the inputs' frames end to end, like setActionConcat
   adds*: seq[AddSpec] # `add:` overlays (see AddSpec)

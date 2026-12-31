@@ -25,20 +25,19 @@ proc splitNumStr*(val: string): (float64, string) =
 
 proc parseThres*(val: string): Unorm16 =
   let (num, unit) = splitNumStr(val)
-  var r: float32
-  if unit == "%":
-    r = float32(num / 100)
-  elif unit == "dB":
-    r = float32(pow(10, num / 20))
-  elif unit == "":
-    r = float32(num)
-  else:
-    error &"Unknown unit: {unit}"
+  let r =
+    case unit
+    of "%": float32(num / 100)
+    of "dB": float32(pow(10, num / 20))
+    of "": float32(num)
+    else: error &"Unknown unit: {unit}"
+
   if r < 0 or r > 1:
     error &"Threshold not in range: {val} ({r})"
-  return toUnorm16(r)
+  else:
+    return toUnorm16(r)
 
-proc parseBitrate*(input: string): int =
+proc parseBitrate*(input: string): int64 =
   if input == "auto":
     return -1
 
@@ -50,9 +49,9 @@ proc parseBitrate*(input: string): int =
     elif unit == "": 1.0
     else: error &"Unknown bitrate: {input}"
   let bits = val * scale
-  if not (bits >= 0 and bits < high(int).float64):  # Guards NaN
+  if not (bits >= 0 and bits < high(int64).float64):  # Guards NaN
     error &"Bitrate out of range: {input}"
-  return int(bits)
+  return int64(bits)
 
 proc parseTimeSimple*(val: string): TimeSpec =
   let (num, unit) = splitNumStr(val)
@@ -71,7 +70,8 @@ proc parseTimeSimple*(val: string): TimeSpec =
     if unit == "":
       error &"'{val}': A time without a unit is a frame count, so it must be " &
         &"whole. For seconds, write '{val}s'"
-    error &"'{val}': A frame count must be whole"
+    else:
+      error &"'{val}': A frame count must be whole"
   return frames(checked(num))
 
 proc parseClock(val: string): TimeSpec =
@@ -115,13 +115,10 @@ proc parseClock(val: string): TimeSpec =
   millis(if neg: -ms.int64 else: ms.int64)
 
 proc parseTime*(val: string): TimeSpec =
-  if val == "start":
-    return frames(0)
-  if val == "end":
-    return frames(endFrames)
-  if ':' in val or ';' in val:
-    return parseClock(val)
-  return parseTimeSimple(val)
+  if val == "start": frames(0)
+  elif val == "end": frames(endFrames)
+  elif ':' in val or ';' in val: parseClock(val)
+  else: parseTimeSimple(val)
 
 proc toTb*(val: TimeSpec, tb: float64): int =
   case val.kind

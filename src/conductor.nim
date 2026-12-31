@@ -38,9 +38,6 @@ func prefixEquals(s, expected: string, stop: int): bool {.raises: [].} =
   true
 
 proc parseExportString*(exportStr: string): ExportSpec {.raises: [AutoEditorError].} =
-  result.name = "Auto-Editor Media Group"
-  result.version = 11
-
   let colonPos = exportStr.find(':')
   let kindEnd = if colonPos == -1: exportStr.len else: colonPos
   result.kind =
@@ -109,15 +106,7 @@ proc parseExportString*(exportStr: string): ExportSpec {.raises: [AutoEditorErro
 
     case paramName:
       of "name": result.name = value
-      of "version":
-        var n = 0
-        for c in value:
-          if c notin Digits or n > 25:
-            error &"Invalid version: {value}"
-          n = n * 10 + (ord(c) - ord('0'))
-        if value.len == 0 or n > 255:
-          error &"Invalid version: {value}"
-        result.version = n.uint8
+      of "version": discard  # Was valid, not anymore.
       else: error &"Unknown parameter: {paramName}"
 
     if i < paramsStr.len and paramsStr[i] == ',':
@@ -265,8 +254,8 @@ func planOutput*(userOut: string, `export`: ExportKind, path: string,
     result.formatName = result.path
 
 type DeviceMux* = object
-  fragment*: bool ## the container must be fragmented to be readable
-  warning*: string ## an option that had to be dropped, or ""
+  warning*: string # an option that had to be dropped, or ""
+  fragment*: bool # the container must be fragmented to be readable
 
 func deviceMux*(format: string, pipe, faststart, noFragmented: bool): DeviceMux
     {.raises: [AutoEditorError].} =
@@ -635,8 +624,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
               let lo = max(toTb(span[0], tbf) - concatOffset, 0)
               let hi = min(toTb(span[1], tbf) - concatOffset, labels.len)
               if hi > lo:
-                remapRange(actionIndex, (frames(lo), frames(hi)), tbf, remap,
-                  conLen)
+                remapRange(actionIndex, (frames(lo), frames(hi)), tbf, remap, conLen)
             else:
               remapRange(actionIndex, span, tbf, remap, conLen)
           else:
@@ -654,8 +642,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
               let lo = max(toTb(span[0], tbf) - concatOffset, 0)
               let hi = min(toTb(span[1], tbf) - concatOffset, labels.len)
               if hi > lo:
-                applyToRange(actionIndex, (frames(lo), frames(hi)), tbf, aIdx,
-                  conLen)
+                applyToRange(actionIndex, (frames(lo), frames(hi)), tbf, aIdx, conLen)
             else:
               applyToRange(actionIndex, span, tbf, aIdx, conLen)
             if i == 0:
@@ -697,14 +684,13 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
     media: media)
 
 type EditPlan* = object
-  ## Every cut of an edit, without rendering it.
   tb*: AVRational
   chunks*: seq[tuple[start, stop: int64, speed: float64, actions: seq[string]]]
     ## Frames at `tb`, the inputs' frames laid end to end; speed 99999 is a
     ## cut. `actions` is the section's chain as auto-editor writes it, e.g.
     ## @["speed:2.0", "volume:0.5"], @["cut"], or empty to leave it as is.
   sourceFrames*: seq[int64] ## each input's length, in that order
-  markers*: seq[Marker] ## `args.markers` placed on the timeline, in its frames
+  markers*: seq[Marker]
 
 proc planEdit*(args: var mainArgs): EditPlan =
   ## Decide every cut without rendering anything. Layers and placed
@@ -759,14 +745,11 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     conwrite "Starting"
 
   let bar = initBar(args.progress)
-  # Early returns and errors too: in a program that outlives the job, the
-  # bar's thread would keep reading it after it's freed.
   defer: bar.destroy()
 
-  # Each file is probed once for the whole job: an exporter gets what the
-  # build or an importer already learned.
   let probes = newProbes()
   defer: probes.close()
+
   let built = buildTimeline(args, audio, interner, bar, probes, keepOpen = false)
   tlV3 = built.tl
   usePath = built.usePath
@@ -780,23 +763,21 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
   var exportKind: ExportKind
   var formatName: string
   var tlName: string
-  var fcpVersion: uint8
   let hasVideo = tlV3.v.len > 0 and not args.vn
   if args.`export`.kind == exAuto:
     let plan = setOutput(args.output, exAuto, usePath, args.urlInput, hasVideo)
     (output, exportKind, formatName) = (plan.path, plan.kind, plan.formatName)
     tlName = args.`export`.name
-    fcpVersion = args.`export`.version
   else:
     exportKind = args.`export`.kind
     tlName = args.`export`.name
-    fcpVersion = args.`export`.version
     let plan = setOutput(args.output, exportKind, usePath, args.urlInput, hasVideo)
     (output, formatName) = (plan.path, plan.formatName)
 
   # Writing over a file while it's still being read loses it.
   var inputs = args.inputs
-  for src in tlV3.uniqueSources: inputs.add src[]
+  for src in tlV3.uniqueSources:
+    inputs.add src[]
   proc overInput(path: string): bool =
     inputs.anyIt(isSameFile(it, path))
   if output != "-" and overInput(output):
@@ -827,11 +808,11 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     fcp7WriteXml(tlName, output, tlV3, probes)
     return
   of exFinalCutPro:
-    fcp11WriteXml(tlName, fcpVersion, output, false, tlV3, probes)
+    fcp11WriteXml(tlName, output, tlV3, probes, resolve = false)
     return
   of exResolve:
     tlV3.setStreamTo0(interner)
-    fcp11WriteXml(tlName, fcpVersion, output, true, tlV3, probes)
+    fcp11WriteXml(tlName, output, tlV3, probes, resolve = true)
     return
   of exShotcut:
     shotcutWriteMlt(output, tlV3)
@@ -963,8 +944,6 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
   let seconds = round(epochTime() - startTime, 2)
   notice &"Finished. took {seconds} seconds ({toTimecode(seconds, display)})"
 
-  if args.noOpen or device:
-    discard
-  elif args.open:
-    when not defined(emscripten):
+  when not defined(emscripten):
+    if args.open and not (args.noOpen or device):
       openDefaultBrowser(output)
