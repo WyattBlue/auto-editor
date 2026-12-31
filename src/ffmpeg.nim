@@ -768,12 +768,6 @@ func isPCM*(id: AVCodecID): bool =
   let n = ord(id)
   return n >= 0x10000 and n < 0x11000
 
-# Convert fourcc string to 32-bit integer (little-endian)
-template fourccToInt*(fourcc: static[string]): cuint =
-  when fourcc.len != 4: {.error: "FOURCC must be exactly 4 characters long".}
-  else: cuint(fourcc[0].ord) or (cuint(fourcc[1].ord) shl 8) or (cuint(fourcc[
-      2].ord) shl 16) or (cuint(fourcc[3].ord) shl 24)
-
 type AVProfile* {.importc, header: "<libavcodec/avcodec.h>".} = object
   profile*: cint
   name*: cstring
@@ -958,7 +952,8 @@ proc sws_free_context*(swsContext: ptr ptr SwsContext) {.importc,
 proc sws_scale_frame*(c: ptr SwsContext, dst, src: ptr AVFrame): cint {.importc,
     header: "<libswscale/swscale.h>".}
 
-template planeAs*(frame: ptr AVFrame, plane: int, T: typedesc): ptr UncheckedArray[T] =
+func planeAs*[T](frame: ptr AVFrame, plane: int, t: typedesc[T]):
+    ptr UncheckedArray[T] {.inline.} =
   ## An audio frame's plane as an array of `T`. Through `extended_data`:
   ## `data` holds only the first eight of a planar frame's channels.
   cast[ptr UncheckedArray[T]](

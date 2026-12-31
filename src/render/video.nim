@@ -1221,7 +1221,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   var codec = encoderCtx.codec
 
   if codec.id == ID_HEVC and encode:
-    const codecTag = fourccToInt("hvc1") # for QuickTime
+    const codecTag = MKTAG('h', 'v', 'c', '1').cuint # for QuickTime
     outputStream.codecpar.codec_tag = codecTag
     encoderCtx.codec_tag = codecTag
 

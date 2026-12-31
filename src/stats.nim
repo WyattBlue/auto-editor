@@ -6,22 +6,23 @@ import ./vendor/csort/csort
 
 type f64 = float64
 
-func timeFrame[T: int64 | f64](title: string, ticks: T, tb: f64,
-    per: string = ""): string =
-  let tc = toTimecode(ticks.f64 / tb, ass)
+func timeLine(title, ticks: string, secs: f64, per: string): string =
+  let tc = toTimecode(secs, ass)
   let tp = (if tc.startsWith("-"): 9 else: 10)
   let tcp = (if tc.startsWith("-"): 12 else: 11)
   let endStr = (if per == "": "" else: " " & alignLeft(per, 7))
 
   let titlePart = alignLeft(title & ":", tp)
   let tcPart = alignLeft(tc, tcp)
-  let ticksPart = alignLeft(
-    when T is int64: &"({ticks})"
-    else: &"({ticks:.2f})",
-    6,
-  )
+  let ticksPart = alignLeft(&"({ticks})", 6)
 
   return &" - {titlePart} {tcPart} {ticksPart}{endStr}"
+
+func timeFrame(title: string, ticks: int64, tb: f64, per = ""): string =
+  timeLine(title, $ticks, ticks.f64 / tb, per)
+
+func timeFrame(title: string, ticks, tb: f64, per = ""): string =
+  timeLine(title, &"{ticks:.2f}", ticks / tb, per)
 
 func mean(data: seq[int64]): f64 =
   var sum: int64 = 0

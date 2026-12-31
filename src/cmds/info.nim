@@ -270,7 +270,7 @@ proc printCodecList(ofmt: ptr AVOutputFormat, kind: CodecListKind) =
           avformat_query_codec(ofmt, codec.id, FF_COMPLIANCE_STRICT) <= 0:
         name = "\e[31m" & name & "\e[0m"
 
-      template bucket(list, best) =
+      template bucket(list: var seq[string], best: AVCodecID) =
         if kind in {clkCodecs, clkEncoders} and codec.id == best: list.insert(name, 0)
         else: list.add name
 

@@ -22,15 +22,21 @@
 ## THE SOFTWARE.
 
 type
+  Pending = object
+    ## The input still short of a whole block.
+    size: uint64 # of all the input so far
+    buf: array[128, byte] # SHA-1 uses half
   Sha1* = object
-    size: uint64
     h: array[5, uint32]
-    buf: array[64, byte]
+    pending: Pending
   Sha512* = object
-    size: uint64
     h: array[8, uint64]
-    buf: array[128, byte]
+    pending: Pending
   Block = ptr UncheckedArray[byte]
+
+const
+  sha1Block = 64
+  sha512Block = 128
 
 const k512 = [
   0x428a2f98d728ae22'u64, 0x7137449123ef65cd'u64, 0xb5c0fbcfec4d3b2f'u64,
@@ -72,11 +78,11 @@ func be32(b: Block, i: int): uint32 {.inline.} =
 func be64(b: Block, i: int): uint64 {.inline.} =
   (uint64(be32(b, i)) shl 32) or uint64(be32(b, i + 4))
 
-func compress(ctx: var Sha1, b: Block) =
+func compress(h: var array[5, uint32], b: Block) =
   var w {.noinit.}: array[80, uint32]
   for t in 0 ..< 16: w[t] = be32(b, 4 * t)
   for t in 16 ..< 80: w[t] = rol(w[t - 3] xor w[t - 8] xor w[t - 14] xor w[t - 16], 1)
-  var (a, b, c, d, e) = (ctx.h[0], ctx.h[1], ctx.h[2], ctx.h[3], ctx.h[4])
+  var (a, b, c, d, e) = (h[0], h[1], h[2], h[3], h[4])
   for t in 0 ..< 80:
     let f =
       if t < 20: ((c xor d) and b) xor d
@@ -84,13 +90,13 @@ func compress(ctx: var Sha1, b: Block) =
       else: (b and c) + (d and (b xor c))
     let tmp = rol(a, 5) + f + e + k1[t div 20] + w[t]
     (e, d, c, b, a) = (d, c, rol(b, 30), a, tmp)
-  ctx.h[0] += a
-  ctx.h[1] += b
-  ctx.h[2] += c
-  ctx.h[3] += d
-  ctx.h[4] += e
+  h[0] += a
+  h[1] += b
+  h[2] += c
+  h[3] += d
+  h[4] += e
 
-func compress(ctx: var Sha512, b: Block) =
+func compress(state: var array[8, uint64], b: Block) =
   var w {.noinit.}: array[80, uint64]
   for t in 0 ..< 16: w[t] = be64(b, 8 * t)
   for t in 16 ..< 80:
@@ -98,21 +104,21 @@ func compress(ctx: var Sha512, b: Block) =
     let s1 = ror(w[t - 2], 19) xor ror(w[t - 2], 61) xor (w[t - 2] shr 6)
     w[t] = s1 + w[t - 7] + s0 + w[t - 16]
   var (a, b, c, d, e, f, g, h) =
-    (ctx.h[0], ctx.h[1], ctx.h[2], ctx.h[3], ctx.h[4], ctx.h[5], ctx.h[6], ctx.h[7])
+    (state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7])
   for t in 0 ..< 80:
     let t0 = h + (ror(e, 14) xor ror(e, 18) xor ror(e, 41)) +
       ((e and f) xor (not e and g)) + k512[t] + w[t]
     let t1 = (ror(a, 28) xor ror(a, 34) xor ror(a, 39)) +
       ((a and b) xor (a and c) xor (b and c))
     (h, g, f, e, d, c, b, a) = (g, f, e, d + t0, c, b, a, t0 + t1)
-  ctx.h[0] += a
-  ctx.h[1] += b
-  ctx.h[2] += c
-  ctx.h[3] += d
-  ctx.h[4] += e
-  ctx.h[5] += f
-  ctx.h[6] += g
-  ctx.h[7] += h
+  state[0] += a
+  state[1] += b
+  state[2] += c
+  state[3] += d
+  state[4] += e
+  state[5] += f
+  state[6] += g
+  state[7] += h
 
 func initSha1*(): Sha1 =
   Sha1(h: [0x67452301'u32, 0xEFCDAB89'u32, 0x98BADCFE'u32, 0x10325476'u32,
@@ -123,44 +129,48 @@ func initSha512*(): Sha512 =
     0x3C6EF372FE94F82B'u64, 0xA54FF53A5F1D36F1'u64, 0x510E527FADE682D1'u64,
     0x9B05688C2B3E6C1F'u64, 0x1F83D9ABFB41BD6B'u64, 0x5BE0CD19137E2179'u64])
 
-func update*[T: byte | char](ctx: var (Sha1 | Sha512), data: openArray[T]) =
-  if data.len == 0: return
-  const n = sizeof(ctx.buf)
-  let p = cast[Block](addr data[0])
-  let fill = int(ctx.size mod uint64(n))
+iterator blocks(p: var Pending, blockLen: int, data: Block, len: int): Block =
+  ## Take `len` bytes in, yielding each block they complete.
+  var fill = int(p.size mod uint64(blockLen))
   var i = 0
-  ctx.size += uint64(data.len)
-  if fill > 0:
-    let take = min(n - fill, data.len)
-    copyMem(addr ctx.buf[fill], addr p[0], take)
-    i = take
-    if fill + take < n: return
-    ctx.compress(cast[Block](addr ctx.buf[0]))
-  while data.len - i >= n:
-    ctx.compress(cast[Block](addr p[i]))
-    i += n
-  if i < data.len:
-    copyMem(addr ctx.buf[0], addr p[i], data.len - i)
+  p.size += uint64(len)
+  while fill + len - i >= blockLen:
+    var full = cast[Block](addr data[i])
+    if fill > 0:
+      copyMem(addr p.buf[fill], data, blockLen - fill)
+      full = cast[Block](addr p.buf[0])
+    i += blockLen - fill
+    fill = 0
+    yield full
+  if i < len:
+    copyMem(addr p.buf[fill], addr data[i], len - i)
 
-func pad(ctx: var (Sha1 | Sha512)) =
+func padding(p: Pending, blockLen: int): seq[byte] =
   ## The 0x80 byte, zeros, then the bit length big-endian: 8 bytes for SHA-1,
   ## 16 for SHA-512, whose high half is zero at any size a uint64 counts.
-  const n = sizeof(ctx.buf)
-  const lenBytes = n div 8
-  let bits = ctx.size shl 3
-  ctx.update([0x80'u8])
-  let zeros = default(array[n, byte])
-  let fill = int(ctx.size mod uint64(n))
-  let gap = (if fill <= n - lenBytes: n - lenBytes - fill else: 2 * n - lenBytes - fill)
-  ctx.update(zeros.toOpenArray(0, gap - 1))
-  var field: array[lenBytes, byte]
-  for i in 0 ..< 8: field[lenBytes - 8 + i] = byte(bits shr (56 - 8 * i))
-  ctx.update(field)
+  let lenBytes = blockLen div 8
+  let fill = int(p.size mod uint64(blockLen))
+  let blocks = (if fill + 1 + lenBytes <= blockLen: 1 else: 2)
+  result = newSeq[byte](blocks * blockLen - fill)
+  result[0] = 0x80
+  let bits = p.size shl 3
+  for i in 0 ..< 8:
+    result[result.len - 8 + i] = byte(bits shr (56 - 8 * i))
+
+func update*[T: byte | char](ctx: var Sha1, data: openArray[T]) =
+  if data.len > 0:
+    for b in ctx.pending.blocks(sha1Block, cast[Block](addr data[0]), data.len):
+      ctx.h.compress(b)
+
+func update*[T: byte | char](ctx: var Sha512, data: openArray[T]) =
+  if data.len > 0:
+    for b in ctx.pending.blocks(sha512Block, cast[Block](addr data[0]), data.len):
+      ctx.h.compress(b)
 
 func finish*(ctx: var Sha1): array[20, byte] =
-  ctx.pad()
+  ctx.update(ctx.pending.padding(sha1Block))
   for i in 0 ..< 20: result[i] = byte(ctx.h[i div 4] shr (24 - 8 * (i mod 4)))
 
 func finish*(ctx: var Sha512): array[64, byte] =
-  ctx.pad()
+  ctx.update(ctx.pending.padding(sha512Block))
   for i in 0 ..< 64: result[i] = byte(ctx.h[i div 8] shr (56 - 8 * (i mod 8)))

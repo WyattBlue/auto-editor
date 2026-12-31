@@ -450,7 +450,8 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     # QuickTime plays only `avc1` and `hvc1`, though the keyframes also carry
     # their parameter sets in-band, which strictly is `avc3` and `hev1`.
     outputStream.codecpar.codec_tag =
-      if codecId == ID_H264: fourccToInt("avc1") else: fourccToInt("hvc1")
+      if codecId == ID_H264: MKTAG('a', 'v', 'c', '1').cuint
+      else: MKTAG('h', 'v', 'c', '1').cuint
   # In-band parameter sets are enough for most decoders. QuickTime's is set up
   # from the sample entry, and takes a change of them in-band only when little
   # else changes: not from x265's to VideoToolbox's. So each region also gets

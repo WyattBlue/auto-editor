@@ -9,7 +9,7 @@ var useWebCodecs* = false
 func isIsoBmff*(formatName: string): bool =
   "mp4" in formatName or "mov" in formatName
 
-proc `|=`*[T](a: var T, b: T) =
+proc `|=`*(a: var cint, b: cint) =
   a = a or b
 
 proc cropView*(frame: ptr AVFrame, left, top, right, bottom: cint) =
@@ -37,8 +37,10 @@ proc supportedPixFmts*(codec: ptr AVCodec): ptr UncheckedArray[AVPixelFormat] =
 proc supportedSampleFmts*(codec: ptr AVCodec): ptr UncheckedArray[AVSampleFormat] =
   supportedConfig[AVSampleFormat](codec, AV_CODEC_CONFIG_SAMPLE_FORMAT)
 
-proc firstSupported[T](list: ptr UncheckedArray[T], fallback: T): T =
-  if list == nil or list[0].cint == -1: fallback else: list[0]
+proc firstSupported[T: AVPixelFormat | AVSampleFormat](
+    list: ptr UncheckedArray[T], fallback: T): T =
+  if list == nil or list[0].cint == -1: return fallback
+  list[0]
 
 proc encoderOpens*(codec: ptr AVCodec): bool =
   ## Some encoders only reject a configuration at open time: hardware wrappers

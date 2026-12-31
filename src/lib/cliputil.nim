@@ -18,20 +18,19 @@ func holdSpeed*(dur: int64): float64 =
 # clip a source could give still add up inside int64.
 const maxClipFrames = float64(1'i64 shl 40)
 
-func clipBounds*[T: SomeInteger](startFrame, endFrame: T, speed: float64): (T, T)
+func clipBounds*(startFrame, endFrame: int64, speed: float64): (int64, int64)
     {.raises: [ValueError].} =
   if round(float64(endFrame - startFrame) / speed) == 0:
-    return (T(0), T(0))
+    return (0'i64, 0'i64)
   let first = ceil(float64(startFrame) / speed)
   let last = ceil(float64(endFrame) / speed)
   # Float to int isn't range checked, and a NaN fails every comparison.
-  if not (first >= 0 and last >= first and
-      last < min(maxClipFrames, float64(high(T)))):
+  if not (first >= 0 and last >= first and last < maxClipFrames):
     raise newException(ValueError,
       "speed " & $speed & " makes a clip too long for the timeline")
-  (T(first), T(last) - T(first))
+  (int64(first), int64(last) - int64(first))
 
-func cutLengths*[T: SomeInteger](clipSpans: openArray[(T, T)], inLen: T): seq[T] =
+func cutLengths*(clipSpans: openArray[(int64, int64)], inLen: int64): seq[int64] =
   ## Gaps between kept source-domain spans, plus the leading and trailing gap.
   if clipSpans.len == 0 and inLen > 0:
     return @[inLen]
@@ -49,15 +48,15 @@ func cutLengths*[T: SomeInteger](clipSpans: openArray[(T, T)], inLen: T): seq[T]
     if trailingCut > 0:
       result.add trailingCut
 
-func chunkCuts*[T: SomeInteger](chunks: openArray[(T, T, bool)],
-    inLens: openArray[T]): seq[T] =
+func chunkCuts*(chunks: openArray[(int64, int64, bool)],
+    inLens: openArray[int64]): seq[int64] =
   ## The cuts of a linear edit, from its chunks as (start, end, kept) and
   ## each input's length. Every input's chunks count from its own frame 0,
   ## one input after another. Clips can't give these: a clip's offset is
   ## rounded after dividing by its speed, so its source span is a guess.
-  var spans: seq[(T, T)]
+  var spans: seq[(int64, int64)]
   var input = 0
-  var prevEnd = T(0)
+  var prevEnd = 0'i64
 
   template closeInput() =
     result.add cutLengths(spans,
@@ -73,22 +72,22 @@ func chunkCuts*[T: SomeInteger](chunks: openArray[(T, T, bool)],
       spans.add (start, stop)
   closeInput()
 
-func clipCuts*[T: SomeInteger](clips: openArray[(T, T, float64)], inLen: T): seq[T] =
+func clipCuts*(clips: openArray[(int64, int64, float64)], inLen: int64): seq[int64] =
   ## The cuts one source's clips leave in it, from each clip's (offset,
   ## length, speed), in any order. An offset is the source frame divided by
   ## the speed, then rounded, so where a clip starts is only known to within
   ## `speed` frames: a gap before it shorter than that may be no gap at all,
   ## and isn't counted. At speed 0 a clip holds the frame at its offset.
-  var spans: seq[(T, T, float64)]
+  var spans: seq[(int64, int64, float64)]
   for (offset, dur, speed) in clips:
     if speed == 0:
       spans.add (offset, offset + 1, 0.0)
     else:
-      spans.add (T(round(offset.float64 * speed)),
-        T(round((offset + dur).float64 * speed)), speed)
-  spans.sort(proc(a, b: (T, T, float64)): int = cmp(a[0], b[0]))
+      spans.add (int64(round(offset.float64 * speed)),
+        int64(round((offset + dur).float64 * speed)), speed)
+  spans.sort(proc(a, b: (int64, int64, float64)): int = cmp(a[0], b[0]))
 
-  var reached = T(0)
+  var reached = 0'i64
   for (start, stop, slack) in spans:
     let gap = start - reached
     if gap > 0 and gap.float64 >= slack:

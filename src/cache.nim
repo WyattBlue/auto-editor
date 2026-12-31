@@ -8,11 +8,12 @@ type CacheCodec = enum
   ccUnorm16 = 1'u8 # [0.0, 1.0]
   ccSnorm16 = 2'u8 # [-1.0, 1.0]
 
-func codecOf(T: typedesc): CacheCodec =
+type CacheLevel = Unorm16 | Snorm16 | float32
+
+func codecOf[T: CacheLevel](t: typedesc[T]): CacheCodec =
   when T is Unorm16: ccUnorm16
   elif T is Snorm16: ccSnorm16
-  elif T is float32: ccFloat32
-  else: {.error: "cache: unsupported element type".}
+  else: ccFloat32
 
 proc procTag(path: AbsPath, tb: AVRational, kind, args: string): string =
   let info = getFileInfo($path)
@@ -30,7 +31,7 @@ proc procTag(path: AbsPath, tb: AVRational, kind, args: string): string =
 # blasted to/from disk in bulk. A leading codec byte makes each file self-
 # describing, so a type mismatch or stale format fails to decode and the data
 # is simply recomputed rather than misread.
-proc saveCache[T](filename: string, data: seq[T]) =
+proc saveCache[T: CacheLevel](filename: string, data: seq[T]) =
   let fs = newFileStream(filename, fmWrite)
   if fs == nil:
     raise newException(IOError, "cannot open " & filename)
@@ -53,7 +54,7 @@ proc saveCache[T](filename: string, data: seq[T]) =
     except OSError: discard
     raise
 
-proc loadCache[T](filename: string): Option[seq[T]] {.raises: [IOError].} =
+proc loadCache[T: CacheLevel](filename: string): Option[seq[T]] {.raises: [IOError].} =
   ## The levels in `filename`, or none when there is no such file or it
   ## doesn't hold a whole run of `T`.
   var f: File
@@ -84,7 +85,7 @@ proc cacheDir(): string {.inline.} = getTempDir() / &"ae-{version}"
 proc cacheFilePath(path: AbsPath, tb: AVRational, kind, args: string): string =
   cacheDir() / &"{procTag(path, tb, kind, args)}.bin"
 
-proc readCache*[T](path: string, tb: AVRational, kind, args: string):
+proc readCache*[T: CacheLevel](path: string, tb: AVRational, kind, args: string):
     Option[seq[T]] {.raises: [].} =
   try:
     return loadCache[T](cacheFilePath(path.absPath, tb, kind, args))
@@ -119,7 +120,7 @@ proc pruneCache(workdir: string) =
       except OSError:
         discard
 
-proc writeCache*[T](data: seq[T], tb: AVRational, path, kind, args: string) =
+proc writeCache*[T: CacheLevel](data: seq[T], tb: AVRational, path, kind, args: string) =
   if data.len <= 10:
     return
 

@@ -449,6 +449,7 @@ func instructions(code: openArray[int], a, b: int): int =
 func compileCode(re: string, prog: var Prog, utf8, icase: bool,
     err: var CompileError): bool =
   ## Compile `re` into `prog.code`, false with `err` set on failure.
+  var ninstr = 0
   template code: untyped = prog.code
   template pc: int = code.len
   template emit(v: int) = code.add v
@@ -467,7 +468,6 @@ func compileCode(re: string, prog: var Prog, utf8, icase: bool,
   template tooLarge: bool = pc + 3 > maxCode or tooMuchMemory(ninstr)
 
   var i = 0
-  var ninstr = 0
   var start = pc
   var term = pc
   var altLabel = 0
