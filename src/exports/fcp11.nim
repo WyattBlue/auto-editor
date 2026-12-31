@@ -12,9 +12,9 @@ https://developer.apple.com/documentation/professional_video_applications/fcpxml
 
 ]#
 
-{.push raises: [AutoEditorError].}
+{.push raises: [].}
 
-func getColorspace(mi: MediaInfo): string {.raises: [].} =
+func getColorspace(mi: MediaInfo): string =
   # See: https://developer.apple.com/documentation/professional_video_applications/fcpxml_reference/asset#3686496
 
   if mi.v.len == 0:
@@ -37,7 +37,7 @@ func getColorspace(mi: MediaInfo): string {.raises: [].} =
 
   return "1-1-1 (Rec. 709)"
 
-func makeName(mi: MediaInfo, tb: AVRational): string {.raises: [].} =
+func makeName(mi: MediaInfo, tb: AVRational): string =
   if mi.getRes()[1] == 720'i32 and tb ~= 30:
     return "FFVideoFormat720p30"
   if mi.getRes()[1] == 720'i32 and tb ~= 25:
@@ -75,12 +75,13 @@ func smpteFrames(val: string, fps: AVRational): int {.raises: [ValueError].} =
     let totalMinutes = hours * 60 + minutes
     result -= d * (totalMinutes - totalMinutes div 10)
 
-proc parseSMPTE*(val: string, fps: AVRational): int =
-  try: smpteFrames(val, fps)
+proc parseSMPTE*(val: string, fps: AVRational): int {.raises: [AutoEditorError].} =
+  try:
+    smpteFrames(val, fps)
   except ValueError as e:
     error &"Cannot parse SMPTE timecode '{val}': {e.msg}"
 
-func timecode(self: MediaInfo): string {.raises: [].} = # In SMPTE
+func timecode(self: MediaInfo): string = # In SMPTE
   for d in self.d:
     if d.timecode.len > 0:
       return d.timecode
@@ -89,7 +90,7 @@ func timecode(self: MediaInfo): string {.raises: [].} = # In SMPTE
       return v.timecode
   return "00:00:00:00"
 
-proc startPoint*(mi: MediaInfo, tb: AVRational): int64 {.raises: [].} =
+proc startPoint*(mi: MediaInfo, tb: AVRational): int64 =
   ## Where the source's start timecode puts its first frame, in `tb`'s
   ## frames. A timecode counts frames at the source's own rate, which the
   ## timeline's can differ from. One that can't be read is taken as none:
@@ -103,17 +104,15 @@ proc startPoint*(mi: MediaInfo, tb: AVRational): int64 {.raises: [].} =
     warning &"Ignoring {mi.path}'s start timecode '{mi.timecode}': {e.msg}"
     0'i64
 
-func fraction(val: int64, tb: AVRational): string {.raises: [].} =
-  if val == 0:
-    return "0s"
-  return &"{val * tb.den}/{tb.num}s"
+func fraction(val: int64, tb: AVRational): string =
+  if val == 0: "0s" else: &"{val * tb.den}/{tb.num}s"
 
-func mediaFraction(frames: float64, tb: AVRational): string {.raises: [].} =
+func mediaFraction(frames: float64, tb: AVRational): string =
   ## A media time between frames, to a thousandth of one.
   let n = int64(round(frames * 1000))
   if n == 0: "0s" else: &"{n * tb.den}/{tb.num * 1000}s"
 
-func fcpLang(lang: Lang): string {.raises: [].} =
+func fcpLang(lang: Lang): string =
   ## The two-letter code a caption role wants; English when unknown, since
   ## the role needs one.
   case $lang
@@ -137,7 +136,7 @@ func fcpLang(lang: Lang): string {.raises: [].} =
 
 type CueOrder = seq[(int64, int)] # each cue's start and index, by start
 
-func cueOrders(tl: v3): seq[CueOrder] {.raises: [].} =
+func cueOrders(tl: v3): seq[CueOrder] =
   ## Cues needn't be sorted, so search a sorted index of each track's.
   for track in tl.c:
     var order = newSeq[(int64, int)](track.cues.len)
@@ -146,7 +145,7 @@ func cueOrders(tl: v3): seq[CueOrder] {.raises: [].} =
     result.add order
 
 proc anchorCaptions(asset: XmlNode, tl: v3, orders: seq[CueOrder], clip: Clip,
-    startPoint: int64, lo, hi: int64, styleId: var int) {.raises: [].} =
+    startPoint, lo, hi: int64, styleId: var int) =
   ## The cues starting in timeline frames [lo, hi), connected to `asset`, the
   ## clip they start during. A cue before the clip is clipped to its start.
   for t, track in tl.c:
@@ -189,8 +188,7 @@ proc anchorCaptions(asset: XmlNode, tl: v3, orders: seq[CueOrder], clip: Clip,
         caption.add def
         asset.add caption
 
-proc addMarkers(asset: XmlNode, tl: v3, clip: Clip, startPoint: int64,
-    lo, hi: int64) {.raises: [].} =
+proc addMarkers(asset: XmlNode, tl: v3, clip: Clip, startPoint, lo, hi: int64) =
   ## The markers starting in timeline frames [lo, hi), on `asset`, the clip
   ## they start during: FCPXML keeps markers on clips, in the clip's own
   ## time, and has no place for a color.
@@ -209,8 +207,7 @@ proc addMarkers(asset: XmlNode, tl: v3, clip: Clip, startPoint: int64,
       asset.add marker
 
 proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
-    ptrToIdx: Table[ptr string, int], clip: Clip, resolve: bool): (XmlNode,
-    int64) {.raises: [].} =
+    ptrToIdx: Table[ptr string, int], clip: Clip, resolve: bool): (XmlNode, int64) =
   ## The clip's element, and its media's start point.
   let i = ptrToIdx.getOrDefault(clip.src)
   let startPoint = sources[i].startPoint(tl.tb)
@@ -295,8 +292,7 @@ proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],
     asset.add mute
   (asset, startPoint)
 
-proc addTransition(spine: XmlNode, tl: v3, dissolveId: string,
-    t: Transition) {.raises: [].} =
+proc addTransition(spine: XmlNode, tl: v3, dissolveId: string, t: Transition) =
   # A spine transition overlaps the edit point; the neighboring clips keep
   # their trimmed extents and the editor pulls handle media from the source.
   let tr = newElement("transition")
@@ -308,8 +304,8 @@ proc addTransition(spine: XmlNode, tl: v3, dissolveId: string,
     tr.add fv
   spine.add tr
 
-proc fcp11WriteXml*(groupName: string, version: uint8, output: string,
-    resolve: bool, tl: v3, probes: Probes) =
+proc fcp11WriteXml*(groupName: string, version: uint8, output: string, resolve: bool,
+    tl: v3, probes: Probes) {.raises: [AutoEditorError].} =
   let verStr =
     if version == 11: "1.11"
     elif version == 10: "1.10"
