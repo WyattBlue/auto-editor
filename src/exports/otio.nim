@@ -1,8 +1,8 @@
-import std/[json, os, sets, strutils, tables]
+import std/[json, os, sequtils, sets, strutils, tables]
 from std/math import round, hypot, ceil, sin, cos, PI
 import ../[action, ffmpeg, log, media, timeline]
 import ../util/[abspath, color, rational]
-import ../lib/paths
+import ../lib/[jsonwriter, paths]
 
 #[
 OpenTimelineIO (.otio) export, compatible with Adobe Premiere Pro.
@@ -521,13 +521,12 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
     ptrToMi[ptrSrc] = probes.probe(ptrSrc[])
     urls[ptrSrc] = ptrToMi[ptrSrc].path.absPath.pathToUri()
 
-  let children = newJArray()
-
   # A non-default `-bg` is materialised as a solid PNG written next to the output
   # and referenced as the bottom video track, so the colour shows wherever the
   # picture doesn't cover the frame. (Premiere's color-matte generator references a
   # project-local item by GUID and can't be carried portably, so it isn't used.)
   var videoTrackNum = 0
+  var bgTrack: JsonNode = nil
   if output != "-" and not isDevicePath(output) and
       tl.bg != RGBColor(red: 0, green: 0, blue: 0):
     let (dir, nm, _) = splitFile(output)
@@ -537,7 +536,7 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
         error "The background image would overwrite an input: " & pngPath
     writeSolidPng(pngPath, tl.res[0], tl.res[1], tl.bg.toRgb)
     videoTrackNum += 1
-    children.add %*{
+    bgTrack = %*{
       "OTIO_SCHEMA": "Track.1",
       "metadata": newJObject(),
       "name": "Video " & $videoTrackNum,
@@ -561,110 +560,124 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
       linkIds[key] = linkIds.len + 1
     linkIds[key]
 
-  for vIdx in 0 ..< tl.v.len:
-    let track {.cursor.} = tl.v[vIdx]
-    let clipArr = newJArray()
-    let transitions = (if vIdx < tl.vt.len: tl.vt[vIdx] else: @[])
-    let transitionLinks = transitionPlan(track, transitions)
-    var cursor = 0'i64
-    for j, clip in track:
-      # An audio-only timeline that gained `add:` overlays has a synthesized base
-      # track with no source file; it exists only as a render canvas, so there is
-      # nothing to reference here. Skip it (and any track left empty).
-      if clip.src != nil:
-        if transitionLinks[j].incoming >= 0:
-          let t = transitions[transitionLinks[j].incoming]
-          if t.alignment == taStart:
-            clipArr.add gapNode(rate, 0)
-            clipArr.add transitionNode(rate, t, true)
-        if clip.start > cursor: clipArr.add gapNode(rate, clip.start - cursor)
-        let actions = tl.effects[clip.effects]
-        clipArr.add buildClip(clip, actions, ptrToMi[clip.src], urls[clip.src],
-          rate, tb = tl.tb, isVideo = true, linkId = linkIdFor(clip), nbCh = nbCh,
-          res = tl.res)
-        cursor = clip.start + clip.dur
-        if transitionLinks[j].outgoing >= 0:
-          let t = transitions[transitionLinks[j].outgoing]
-          clipArr.add transitionNode(rate, t, true)
-          if t.alignment == taEnd:
-            clipArr.add gapNode(rate, 0)
-    if clipArr.len != 0:
-      videoTrackNum += 1
-      children.add %*{
-        "OTIO_SCHEMA": "Track.1",
-        "metadata": newJObject(),
-        "name": "Video " & $videoTrackNum,
-        "source_range": newJNull(),
-        "effects": newJArray(),
-        "markers": newJArray(),
-        "enabled": true,
-        "children": clipArr,
-        "kind": "Video"
-      }
-
-  for i in 0 ..< tl.a.len:
-    let track {.cursor.} = tl.a[i]
-    let clipArr = newJArray()
-    let transitions = (if i < tl.at.len: tl.at[i] else: @[])
-    let transitionLinks = transitionPlan(track, transitions)
-    var cursor = 0'i64
-    for j, clip in track:
-      if clip.src != nil:
-        if transitionLinks[j].incoming >= 0:
-          let t = transitions[transitionLinks[j].incoming]
-          if t.alignment == taStart:
-            clipArr.add gapNode(rate, 0)
-            clipArr.add transitionNode(rate, t, false)
-        if clip.start > cursor: clipArr.add gapNode(rate, clip.start - cursor)
-        let actions = tl.effects[clip.effects]
-        clipArr.add buildClip(clip, actions, ptrToMi[clip.src], urls[clip.src],
-          rate, tb = tl.tb, isVideo = false, linkId = linkIdFor(clip), nbCh = nbCh,
-          res = tl.res)
-        cursor = clip.start + clip.dur
-        if transitionLinks[j].outgoing >= 0:
-          let t = transitions[transitionLinks[j].outgoing]
-          clipArr.add transitionNode(rate, t, false)
-          if t.alignment == taEnd:
-            clipArr.add gapNode(rate, 0)
-    children.add %*{
-      "OTIO_SCHEMA": "Track.1",
-      "metadata": {"PremierePro_OTIO": {"AudioChannels": {
-        "ChannelType": (if nbCh >= 2: "Stereo" else: "Mono"),
-        "NumberOfChannels": nbCh
-      }}},
-      "name": "Audio " & $(i + 1),
-      "source_range": newJNull(),
-      "effects": jarr(audioFaderEffect(), trackPanner()),
-      "markers": newJArray(),
-      "enabled": true,
-      "children": clipArr,
-      "kind": "Audio"
+  # Written clip by clip: a long timeline's tree takes gigabytes, and its text
+  # several times the tree.
+  var w: JsonWriter
+  try:
+    w = openJsonWriter(output)
+    w.beginObject()
+    w.addFields %*{
+      "OTIO_SCHEMA": "Timeline.1",
+      "metadata": {"PremierePro_OTIO": {"MetadataVersion": "1.0"}},
+      "name": name,
+      "global_start_time": rationalTime(rate, 0.0)
     }
-
-  let timeline = %*{
-    "OTIO_SCHEMA": "Timeline.1",
-    "metadata": {"PremierePro_OTIO": {"MetadataVersion": "1.0"}},
-    "name": name,
-    "global_start_time": rationalTime(rate, 0.0),
-    "tracks": {
+    w.beginObject "tracks"
+    w.addFields %*{
       "OTIO_SCHEMA": "Stack.1",
       "metadata": {"PremierePro_OTIO": {
         "AudioFrameRate": tl.sr.float,
         "PixelAspectRatio": {"denominator": 1.0, "numerator": 1.0},
         "VideoFrameRate": rate,
         "VideoResolution": {"height": height.int, "width": width.int}
-    }},
-    "name": name,
-    "source_range": newJNull(),
-    "effects": newJArray(),
-    "markers": markerNodes(tl, rate),
-    "enabled": true,
-    "children": children
-  }
-  }
+      }},
+      "name": name,
+      "source_range": newJNull(),
+      "effects": newJArray(),
+      "markers": markerNodes(tl, rate),
+      "enabled": true
+    }
+    w.beginArray "children"
+    if bgTrack != nil: w.add bgTrack
 
-  if output == "-":
-    echo pretty(timeline, indent = 4)
-  else:
-    try: writeWhole(output, pretty(timeline, indent = 4))
-    except IOError: error "Cannot write to: " & output
+    for vIdx in 0 ..< tl.v.len:
+      let track {.cursor.} = tl.v[vIdx]
+      # An audio-only timeline that gained `add:` overlays has a synthesized base
+      # track with no source file; it exists only as a render canvas, so there is
+      # nothing to reference here. Skip it (and any track left empty).
+      if not track.anyIt(it.src != nil): continue
+      let transitions = (if vIdx < tl.vt.len: tl.vt[vIdx] else: @[])
+      let transitionLinks = transitionPlan(track, transitions)
+      videoTrackNum += 1
+      w.beginObject()
+      w.addFields %*{
+        "OTIO_SCHEMA": "Track.1",
+        "metadata": newJObject(),
+        "name": "Video " & $videoTrackNum,
+        "source_range": newJNull(),
+        "effects": newJArray(),
+        "markers": newJArray(),
+        "enabled": true
+      }
+      w.beginArray "children"
+      var cursor = 0'i64
+      for j, clip in track:
+        if clip.src != nil:
+          if transitionLinks[j].incoming >= 0:
+            let t = transitions[transitionLinks[j].incoming]
+            if t.alignment == taStart:
+              w.add gapNode(rate, 0)
+              w.add transitionNode(rate, t, true)
+          if clip.start > cursor: w.add gapNode(rate, clip.start - cursor)
+          let actions = tl.effects[clip.effects]
+          w.add buildClip(clip, actions, ptrToMi[clip.src], urls[clip.src],
+            rate, tb = tl.tb, isVideo = true, linkId = linkIdFor(clip), nbCh = nbCh,
+            res = tl.res)
+          cursor = clip.start + clip.dur
+          if transitionLinks[j].outgoing >= 0:
+            let t = transitions[transitionLinks[j].outgoing]
+            w.add transitionNode(rate, t, true)
+            if t.alignment == taEnd:
+              w.add gapNode(rate, 0)
+      w.endArray()
+      w.addFields %*{"kind": "Video"}
+      w.endObject()
+
+    for i in 0 ..< tl.a.len:
+      let track {.cursor.} = tl.a[i]
+      let transitions = (if i < tl.at.len: tl.at[i] else: @[])
+      let transitionLinks = transitionPlan(track, transitions)
+      w.beginObject()
+      w.addFields %*{
+        "OTIO_SCHEMA": "Track.1",
+        "metadata": {"PremierePro_OTIO": {"AudioChannels": {
+          "ChannelType": (if nbCh >= 2: "Stereo" else: "Mono"),
+          "NumberOfChannels": nbCh
+        }}},
+        "name": "Audio " & $(i + 1),
+        "source_range": newJNull(),
+        "effects": jarr(audioFaderEffect(), trackPanner()),
+        "markers": newJArray(),
+        "enabled": true
+      }
+      w.beginArray "children"
+      var cursor = 0'i64
+      for j, clip in track:
+        if clip.src != nil:
+          if transitionLinks[j].incoming >= 0:
+            let t = transitions[transitionLinks[j].incoming]
+            if t.alignment == taStart:
+              w.add gapNode(rate, 0)
+              w.add transitionNode(rate, t, false)
+          if clip.start > cursor: w.add gapNode(rate, clip.start - cursor)
+          let actions = tl.effects[clip.effects]
+          w.add buildClip(clip, actions, ptrToMi[clip.src], urls[clip.src],
+            rate, tb = tl.tb, isVideo = false, linkId = linkIdFor(clip), nbCh = nbCh,
+            res = tl.res)
+          cursor = clip.start + clip.dur
+          if transitionLinks[j].outgoing >= 0:
+            let t = transitions[transitionLinks[j].outgoing]
+            w.add transitionNode(rate, t, false)
+            if t.alignment == taEnd:
+              w.add gapNode(rate, 0)
+      w.endArray()
+      w.addFields %*{"kind": "Audio"}
+      w.endObject()
+
+    w.endArray()
+    w.endObject()
+    w.endObject()
+    w.finish()
+  except IOError:
+    w.abandon()
+    error "Cannot write to: " & output
