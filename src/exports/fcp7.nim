@@ -467,7 +467,7 @@ proc fcp7WriteXml*(name, output: string, tl: v3, probes: Probes) =
   var idCounter = 0
   for ptrSrc in tl.uniqueSources:
     idCounter += 1
-    let src = ptrSrc[]
+    let src {.cursor.} = ptrSrc[]
     let mi = probes.probe(src)
     files.urls[mi] = handlePath(src)
     files.ids[mi] = &"file-{idCounter}"

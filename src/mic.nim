@@ -147,8 +147,8 @@ proc openMic*(): MicInput =
   when defined(macosx):
     let (devName, warnMsg) = chooseMicDevice()
     formatName = "avfoundation"
-    deviceName = devName
     sourceName = ":" & devName
+    deviceName = devName
   elif defined(windows):
     formatName = "dshow"
   elif defined(linux) and not defined(emscripten):

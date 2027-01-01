@@ -43,11 +43,11 @@ type
     `from`*: uint32
     to*: uint32
 
-func initLexer*(filename, text: string): Lexer =
+func initLexer*(filename, text: sink string): Lexer =
   result.filename = filename
   result.text = text
   result.pos = 0
-  result.`char` = (if text.len == 0: '\0' else: text[0])
+  result.`char` = (if result.text.len == 0: '\0' else: result.text[0])
 
 func sourceText*(self: Lexer): lent string {.inline.} =
   self.text

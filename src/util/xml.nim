@@ -25,16 +25,16 @@ type
     attrs*: XmlAttributes
     children: seq[XmlNode]
 
-func newElement*(tag: string): XmlNode {.inline.} =
+func newElement*(tag: sink string): XmlNode {.inline.} =
   XmlNode(str: tag)
 
-func newText*(text: string): XmlNode {.inline.} =
+func newText*(text: sink string): XmlNode {.inline.} =
   XmlNode(kind: xnText, str: text)
 
-func newVerbatimText*(text: string): XmlNode {.inline.} =
+func newVerbatimText*(text: sink string): XmlNode {.inline.} =
   XmlNode(kind: xnVerbatimText, str: text)
 
-func newXmlTree*(tag: string, children: openArray[XmlNode],
+func newXmlTree*(tag: sink string, children: openArray[XmlNode],
     attrs: XmlAttributes = @[]): XmlNode {.inline.} =
   XmlNode(str: tag, attrs: attrs, children: @children)
 
@@ -48,7 +48,7 @@ func len*(n: XmlNode): int {.inline.} =
   ## The number of children.
   n.children.len
 
-func tag*(n: XmlNode): string {.inline.} =
+func tag*(n: XmlNode): lent string {.inline.} =
   n.str
 
 iterator items*(n: XmlNode): XmlNode =

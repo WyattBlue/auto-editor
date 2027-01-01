@@ -57,7 +57,7 @@ const videoKinds* = {low(TransitionKind) .. high(TransitionKind)} -
   {tkConstantPower, tkExponentialFade}
 const defaultEase* = 34'f32 ## Premiere's Ease In and Ease Out for a dissolve
 
-func ti(id, name, matchName: string): TransitionInfo =
+func ti(id, name, matchName: sink string): TransitionInfo =
   TransitionInfo(id: id, name: name, matchName: matchName)
 
 const transitionInfo*: array[TransitionKind, TransitionInfo] = [

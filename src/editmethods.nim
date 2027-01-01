@@ -25,7 +25,7 @@ type
     variadic*: bool ## true => `operand ...`
     help*: string
 
-func p(name, typ: string, default = ""): EditParam =
+func p(name, typ: sink string, default: sink string = ""): EditParam =
   EditParam(name: name, typ: typ, default: default)
 
 const editMethodDefs*: seq[EditMethodDef] = @[

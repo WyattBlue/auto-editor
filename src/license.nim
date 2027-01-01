@@ -84,7 +84,7 @@ func fitScale*(width, height: int32, limit: SizeLimit): float64 {.raises: [].} =
   min(limit.long.float64 / max(width, height).float64,
     limit.short.float64 / min(width, height).float64)
 
-func normalizeKey*(text: string): string {.raises: [].} =
+func normalizeKey*(text: sink string): string {.raises: [].} =
   ## The key in a license file's text or a pasted key: from `#` to the end of a
   ## line are notes for people (a key has no '#'), and whitespace is how files
   ## and emails wrap it.

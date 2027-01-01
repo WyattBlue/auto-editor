@@ -81,7 +81,7 @@ proc addWarpedProducers(k: var Kdenlive, tl: v3, clips: seq[Clip],
   for w, clipIdx in warpedClips:
     for i in 0 ..< k.nch:
       let clip = clips[clipIdx]
-      let path = $clip.src[]
+      let path {.cursor.} = clip.src[]
 
       # All of a clip's speeds multiply, as its length and offset reckon;
       # the last says whether pitch is kept, as in the Shotcut export.
@@ -282,7 +282,7 @@ proc placeClips(k: var Kdenlive, tl: v3, c: int, base, clips: seq[Clip],
     if hold and isAudio: continue
     let held = clip.offset
     if hold: clip.offset = 0
-    let path = $clip.src[]
+    let path {.cursor.} = clip.src[]
     let `in` = k.tcf(clip.offset)
     let `out` = k.tcf(clip.offset + clip.dur - 1)
 
@@ -435,7 +435,7 @@ proc kdenliveWrite*(output: string, tl: v3, probes: Probes) =
   let clips = base.filterIt(it.src != nil)
 
   for clip in clips:
-    let p = $clip.src[]
+    let p {.cursor.} = clip.src[]
     if p notin k.uniquePaths:
       k.uniquePaths.add(p)
   for i, path in k.uniquePaths:

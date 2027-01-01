@@ -39,7 +39,8 @@ type
     of eoOr, eoAnd, eoXor, eoNot:
       operands*: seq[EditExpr] ## `not` has exactly one
 
-func audioMethod*(threshold = 0.04'f32, stream = -1, channel = "all"): EditMethod =
+func audioMethod*(threshold = 0.04'f32, stream = -1,
+    channel: sink string = "all"): EditMethod =
   EditMethod(kind: ekAudio, threshold: threshold, stream: stream, channel: channel)
 
 func motionMethod*(threshold = 0.02'f32, stream = 0, width = 400, blur = 9,
@@ -51,10 +52,10 @@ func blackdetectMethod*(threshold = 0.98'f32, stream = 0, pixelBlack = 0.10'f32)
   EditMethod(kind: ekBlackdetect, threshold: threshold, stream: stream,
     pixelBlack: pixelBlack)
 
-func subtitleMethod*(pattern: string, stream = 0, ignoreCase = false): EditMethod =
+func subtitleMethod*(pattern: sink string, stream = 0, ignoreCase = false): EditMethod =
   EditMethod(kind: ekSubtitle, pattern: pattern, stream: stream, ignoreCase: ignoreCase)
 
-func wordMethod*(word: string, stream = 0, ignoreCase = true): EditMethod =
+func wordMethod*(word: sink string, stream = 0, ignoreCase = true): EditMethod =
   EditMethod(kind: ekWord, pattern: word, stream: stream, ignoreCase: ignoreCase)
 
 func noneMethod*(): EditMethod = EditMethod(kind: ekNone)

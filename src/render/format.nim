@@ -331,7 +331,7 @@ proc makeMedia*(edit: EditOptions, opts: RenderOptions, inputVideo: VideoSetting
     for i in 0..<tl.s.len:
       if tl.s[i].len > 0:
         let firstClip = tl.s[i][0]
-        let sourcePath = firstClip.src[]
+        let sourcePath {.cursor.} = firstClip.src[]
         let streamIdx = firstClip.stream
 
         var srcContainer: InputContainer

@@ -240,9 +240,9 @@ const
   i32Lo = float(low(int32))
   i32Hi = float(high(int32))
 
-func arg(name: string, kind: ArgKind, lo, hi: float, loIncl, hiIncl: bool,
-    default: string, optional, keyword: bool, choices: seq[string] = @[],
-    unit = ""): ArgDef =
+func arg(name: sink string, kind: ArgKind, lo, hi: float, loIncl, hiIncl: bool,
+    default: sink string, optional, keyword: bool, choices: seq[string] = @[],
+    unit: sink string = ""): ArgDef =
   result = ArgDef(name: name, kind: kind, optional: optional or default != "",
     default: default, keyword: keyword, choices: choices, unit: unit)
   if lo == lo: # NaN, the wrappers' default, means no range
@@ -942,19 +942,19 @@ template ix(action, arg: static string): int =
   static: doAssert i >= 0, action & " has no argument " & arg
   i
 
-func initSpec*(name: string): ActionSpec =
+func initSpec*(name: sink string): ActionSpec =
   ## A spec for `name` with nothing written, its args sized to the action's.
   ## An unknown name has no args.
   result = ActionSpec(name: name)
   for d in actionDefs:
-    if d.name == name:
+    if d.name == result.name:
       result.args.setLen(d.args.len)
 
 func numV(v: float64): Option[ArgValue] = some(ArgValue(kind: akNumber, num: v))
 func intV(v: int): Option[ArgValue] = some(ArgValue(kind: akInteger, num: float64(v)))
 func kfV(r: tuple[kf: seq[float64], kt: seq[KfTime]]): Option[ArgValue] =
   some(ArgValue(kind: akKeyframes, kf: r.kf, kt: r.kt))
-func strV(kind: ArgKind, s: string): Option[ArgValue] =
+func strV(kind: ArgKind, s: sink string): Option[ArgValue] =
   case kind
   of akColor: some(ArgValue(kind: akColor, str: s))
   of akChoice: some(ArgValue(kind: akChoice, str: s))

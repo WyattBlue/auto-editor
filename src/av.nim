@@ -651,7 +651,7 @@ type OutputOptions* = object
   items: array[MaxOutputOptions, tuple[key, value: string]]
   len: int
 
-proc add*(options: var OutputOptions, key, value: string) =
+proc add*(options: var OutputOptions, key, value: sink string) =
   if options.len >= options.items.len:
     error "Too many output muxer options"
   options.items[options.len] = (key, value)
@@ -935,10 +935,11 @@ proc setProfileOrErr*(ctx: ptr AVCodecContext, to: string) =
   var i = 0
   let profiles = cast[ptr UncheckedArray[AVProfile]](desc.profiles)
   while profiles[i].profile != FF_PROFILE_UNKNOWN:
-    allProfiles.add $profiles[i].name
-    if to.toLowerAscii == ($profiles[i].name).toLowerAscii:
+    let name = $profiles[i].name
+    if to.toLowerAscii == name.toLowerAscii:
       ctx.profile = profiles[i].profile
       return
+    allProfiles.add name
     inc i
 
   let allow = allProfiles.mapIt("\"" & it.toLowerAscii & "\"").join(" ")

@@ -360,7 +360,7 @@ proc fatal*(msg: string) {.noreturn, raises: [].} =
     discard
   cExit(1)
 
-proc error*(msg: string) {.noreturn, raises: [AutoEditorError].} =
+proc error*(msg: sink string) {.noreturn, raises: [AutoEditorError].} =
   raise newException(AutoEditorError, msg)
 
 

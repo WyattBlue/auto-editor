@@ -27,23 +27,17 @@ func pathToUri*(path: AbsPath): string {.raises: [].} =
 
 func uriToPath*(uri: string): string {.raises: [].} =
   ## The path a file:// URL names, decoded; other strings unchanged.
-  var path = uri
-  if path.startsWith("file://localhost/"):
-    # Windows-style: file://localhost/C:/... -> C:/...
-    if path.len > 18 and path[18] == ':':
-      path = path[17..^1]
-    else:
-      path = path[16..^1]
-  elif path.startsWith("file://"):
-    # Windows-style: file:///C:/... -> C:/...
-    if path.len > 9 and path[9] == ':':
-      path = path[8..^1]
-    else:
+  let start =
+    if uri.startsWith("file://localhost/"):
+      # Windows-style: file://localhost/C:/... -> C:/...
+      if uri.len > 18 and uri[18] == ':': 17 else: 16
+    elif uri.startsWith("file://"):
+      # Windows-style: file:///C:/... -> C:/...
       # Unix-style: file:///path -> /path
-      path = path[7..^1]
-  else:
-    return uri
-  return decodeUrl(path, decodePlus = false)
+      if uri.len > 9 and uri[9] == ':': 8 else: 7
+    else:
+      return uri
+  return decodeUrl(uri[start..^1], decodePlus = false)
 
 proc isSameFile*(a, b: string): bool {.raises: [].} =
   ## Whether both paths name one existing file, however each is spelled.
