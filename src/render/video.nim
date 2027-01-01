@@ -1349,21 +1349,27 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   let twin = pix_fmt.limitedTwin
   if twin != AV_PIX_FMT_NONE and userFmt:
     warning &"j pix_fmts are deprecated. Set: -pix_fmt {twin} -color_range pc instead."
+  proc lists(format: AVPixelFormat): bool =
+    if pixFmts == nil: return true
+    var i = 0
+    while pixFmts[i].cint != -1:
+      if pixFmts[i] == format: return true
+      i += 1
+
   # A full-range format, asked for or the source's, can't hold another
   # range: the plain format takes either, by its tag.
   if twin != AV_PIX_FMT_NONE and (userFmt or colorRange != crSource):
     if colorRange == crSource:
       colorRange = crFull
-    var takesTwin = pixFmts == nil
-    if pixFmts != nil:
-      var i = 0
-      while pixFmts[i].cint != -1:
-        if pixFmts[i] == twin: takesTwin = true
-        i += 1
-    if takesTwin:
+    if lists(twin):
       pix_fmt = twin
-    elif colorRange == crLimited:
-      error &"Encoder {codec.name} only takes full-range video"
+    elif userFmt:
+      # Named, it's kept; one the encoder lacks is refused below.
+      if colorRange == crLimited and lists(pix_fmt):
+        error &"Encoder {codec.name} only takes {$pix_fmt} in full range"
+    elif colorRange == crLimited or not lists(pix_fmt):
+      # The source's: the nearest format the encoder has is picked below.
+      pix_fmt = twin
   # What every frame is converted to, or 0 to leave each as it comes.
   let outRange = (case colorRange
     of crSource: 0.cint
@@ -1388,6 +1394,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       pix_fmt = if best != AV_PIX_FMT_NONE: best else: AV_PIX_FMT_YUV420P
     else:
       pix_fmt = AV_PIX_FMT_YUV420P
+  if colorRange == crLimited and pix_fmt.limitedTwin != AV_PIX_FMT_NONE:
+    error &"Encoder {codec.name} only takes full-range video"
 
   if video.profile != "":
     encoderCtx.setProfileOrErr(video.profile)
