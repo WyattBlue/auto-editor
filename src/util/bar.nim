@@ -4,7 +4,24 @@ when not defined(windows):
   var SIGWINCH {.importc, header: "<signal.h>".}: cint
 
 when defined(macosx):
-  import std/osproc
+  const cfHeader = "<CoreFoundation/CoreFoundation.h>"
+  proc CFStringCreateWithCString(alloc: pointer, s: cstring, encoding: uint32): pointer
+    {.importc, header: cfHeader.}
+  proc CFPreferencesGetAppBooleanValue(key, app: pointer, valid: ptr uint8): uint8
+    {.importc, header: cfHeader.}
+  proc CFRelease(cf: pointer) {.importc, header: cfHeader.}
+
+  proc clockIs12Hour(): bool =
+    ## Whether the menu bar's clock is set to 12 hours; false if it isn't set.
+    const utf8 = 0x08000100'u32
+    let key = CFStringCreateWithCString(nil, "Show24Hour", utf8)
+    let app = CFStringCreateWithCString(nil, "com.apple.menuextra.clock", utf8)
+    if key != nil and app != nil:
+      var valid: uint8
+      let show24 = CFPreferencesGetAppBooleanValue(key, app, addr valid)
+      result = valid != 0 and show24 == 0
+    if key != nil: CFRelease(key)
+    if app != nil: CFRelease(app)
 
 import ../log
 import ../lib/term
@@ -240,15 +257,11 @@ proc start*(bar: Bar, total: float, title: string) =
       stderr.flushFile()
 
     when defined(macosx):
-      # Asking takes a process, about 7 ms, so a run that draws no bar, as an
-      # export is, doesn't ask.
+      # Asking takes about 3 ms, so a run that draws no bar, as an export
+      # is, doesn't ask.
       if not bar.askedClock and not bar.config.machine:
         bar.askedClock = true
-        try:
-          let (dateFormat, _) = execCmdEx("defaults read com.apple.menuextra.clock Show24Hour")
-          bar.threadData.ampm.store(dateFormat == "0\n")
-        except OSError, IOError:
-          discard
+        bar.threadData.ampm.store(clockIs12Hour())
 
     bar.threadData.title = title
     bar.threadData.lenTitle = displayLen(title)
