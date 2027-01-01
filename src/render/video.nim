@@ -1096,7 +1096,7 @@ func scaledVideoResolution*(resolution: (int32, int32),
   (side(resolution[0]), side(resolution[1]))
 
 proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
-    args: mainArgs,
+    opts: RenderOptions,
     video: VideoSettings, myCache: MediaCache, startIndex = 0'i64,
     stop: ptr Atomic[bool] = nil, keep: VideoSources = nil,
     only: seq[Slice[int64]] = @[], encode = true):
@@ -1305,7 +1305,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         scanned = keyframeIndexOf(scan.keyframes, defaultInterval)
         debug &"Source {src[]}: {st.times.len} frames timed"
 
-      if args.noSeek:
+      if not opts.seek:
         st.kfFrames = @[]
         st.hasKfIndex = false
         st.kfInterval = high(int)
@@ -1376,7 +1376,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
 
   if video.gop >= 1:
     encoderCtx.gop_size = video.gop.cint
-  elif args.fragmented and not args.noFragmented:
+  elif opts.mux == muxFragmented:
     # frag_keyframe only cuts a fragment at a keyframe, so the default keyint
     # would hold back the first fragment for seconds of media.
     encoderCtx.gop_size = max(1, int(round(targetFps.float))).cint
@@ -2511,8 +2511,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       if scaled != frame:
         av_frame_free(addr frame)
         frame = scaled
-    if args.videoHook != nil:
-      frame = args.videoHook(frame, args.videoHookData)
+    if opts.videoHook != nil:
+      frame = opts.videoHook(frame, opts.videoHookData)
     let reformatted = frame.reformat(pix_fmt, ctx = reformatCtx)
     if reformatted != nil and reformatted != frame:
       av_frame_free(addr frame)

@@ -177,55 +177,85 @@ func toMarkerColor*(s: string, color: var MarkerColor): bool {.raises: [].} =
       color = c
       return true
 
-type mainArgs* = object
-  inputs*: seq[string]
-  videoHook*: VideoHook
-  videoHookData*: pointer
+type
+  SetAction* = tuple[actions: Actions, start, stop: TimeSpec, append: bool]
+    ## `actions` over a range; with `append`, added to what the range has.
 
-  # Editing Options
-  margin*: (TimeSpec, TimeSpec) = (millis(200), millis(200))
-  introMargin*: Option[TimeSpec]
-  outroMargin*: Option[TimeSpec]
-  smooth*: (TimeSpec, TimeSpec) = (millis(200), millis(100))
-  edit*: EditExpr = edit(audioMethod())
-  whenInactive*: Actions = aCut
-  whenActive*: Actions = aNil
-  labeledEdits*: seq[tuple[label: int, expr: EditExpr]]
-  labeledWhens*: seq[tuple[label: int, action: Actions]]
-  `export`*: ExportSpec
-  output*: string
-  setAction*: seq[(Actions, TimeSpec, TimeSpec)]
-  markers*: seq[SourceMarker] # in the inputs' frames end to end, like setActionConcat
-  adds*: seq[AddSpec] # `add:` overlays (see AddSpec)
-  layers*: seq[LayerSpec] # library-only overlays
-  transition*: TimeSpec = frames(0) # 0 disables; otherwise its duration
-  transitionMinCut*: TimeSpec = millis(1000)
-  placedTransitions*: seq[PlacedTransition] # library-only: chosen in an editor
+  EditOptions* {.inheritable.} = object
+    ## What to edit, and how its cuts are decided.
+    inputs*: seq[string]
+    margin*: (TimeSpec, TimeSpec) = (millis(200), millis(200))
+    introMargin*: Option[TimeSpec]
+    outroMargin*: Option[TimeSpec]
+    smooth*: (TimeSpec, TimeSpec) = (millis(200), millis(100))
+    edit*: EditExpr = edit(audioMethod())
+    whenInactive*: Actions = aCut
+    whenActive*: Actions = aNil
+    labeledEdits*: seq[tuple[label: int, expr: EditExpr]]
+    labeledWhens*: seq[tuple[label: int, action: Actions]]
+    setAction*: seq[SetAction]
+    markers*: seq[SourceMarker] # in the inputs' frames end to end, like setActionConcat
+    adds*: seq[AddSpec] # `add:` overlays (see AddSpec)
+    layers*: seq[LayerSpec] # library-only overlays
+    transition*: TimeSpec = frames(0) # 0 disables; otherwise its duration
+    transitionMinCut*: TimeSpec = millis(1000)
+    placedTransitions*: seq[PlacedTransition] # library-only: chosen in an editor
+    timebase*: AVRational = AVRational(num: 0, den: 0)
+    licenseKey*: string # -k/--license-key; gates paid features (see license.nim)
 
-  # URL download Options
-  ytDlpLocation*: string = "yt-dlp"
-  outputFormat*: string
-  ytDlpExtras*: string
+    # Fields narrower than a pointer, together so alignment adds no padding
+    resolution*: Option[(int32, int32)] # the timeline's frame size; the first video's with none
+    sampleRate*: cint = -1
+    background*: Option[RGBColor] = none(RGBColor)
+    transitionKind*: TransitionKind
+    setActionConcat*: bool # library-only: setAction frames run across the inputs end to end
 
-  # Timeline Options
-  timebase*: AVRational = AVRational(num: 0, den: 0)
+  Mux* = enum
+    ## Where an mp4 or mov keeps its index. Other containers have one way.
+    muxFaststart ## at the front, so playback can start before the file is whole
+    muxFragmented ## in pieces through the file, which a pipe needs
+    muxPlain ## at the end, as it is written
 
-  # Licensing
-  licenseKey*: string # -k/--license-key; gates paid features (see license.nim)
+  RenderOptions* = object
+    ## How an edit is rendered as media, beside its video and audio settings.
+    videoHook*: VideoHook
+    videoHookData*: pointer
+    mux*: Mux
+    removeVideo*, removeAudio*, removeSubtitles*, removeData*: bool
+    mixAudioStreams*: bool
+    chapters*: bool = true ## named markers as chapters
+    seek*: bool = true ## off decodes every source from its start
+    partialLossless*: bool = true ## off re-encodes video that could be copied
 
-  # Fields narrower than a pointer, together so alignment adds no padding
-  resolution*: (int32, int32) = (0, 0)
-  sampleRate*: cint = -1
-  flags: uint32
-  background*: Option[RGBColor] = none(RGBColor)
-  progress*: BarType = modern
-  transitionKind*: TransitionKind
-  setActionConcat*: bool # library-only: setAction frames run across the inputs end to end
-  setActionAppend*: seq[bool]
-  resolutionSet*: bool = false
-  urlInput*: bool = false
+  mainArgs* = object of EditOptions
+    ## The command line's options. A program gives `EditOptions` and
+    ## `RenderOptions` themselves.
+    videoHook*: VideoHook
+    videoHookData*: pointer
+    `export`*: ExportSpec
+    output*: string
+
+    # URL download Options
+    ytDlpLocation*: string = "yt-dlp"
+    outputFormat*: string
+    ytDlpExtras*: string
+
+    flags: uint32
+    progress*: BarType = modern
+    urlInput*: bool = false
 
 genFlagInterface(mainArgs)
+
+func renderOptions*(args: mainArgs): RenderOptions =
+  ## The render the command line's flags ask for.
+  RenderOptions(videoHook: args.videoHook, videoHookData: args.videoHookData,
+    mux: (if args.fragmented and not args.noFragmented: muxFragmented
+      elif args.noFaststart: muxPlain
+      else: muxFaststart),
+    removeVideo: args.vn, removeAudio: args.an, removeSubtitles: args.sn,
+    removeData: args.dn, mixAudioStreams: args.mixAudioStreams,
+    chapters: not args.noChapters, seek: not args.noSeek,
+    partialLossless: not args.noPartialLossless)
 
 var isDebug* = false
 var quiet* = false

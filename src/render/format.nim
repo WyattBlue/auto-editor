@@ -88,19 +88,19 @@ proc checkAudioCtx(ctx: ptr AVCodecContext, rate: cint) =
 
   error &"samplerate '{rate}' not allowed for {ctx.codec.name}."
 
-proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, args: mainArgs,
+proc makePartialLosslessVideo(output: var OutputContainer, tl: ptr v3, opts: RenderOptions,
     video: VideoSettings, cache: MediaCache, stop: ptr Atomic[bool]):
     tuple[stream: ptr AVStream, packets: iterator(): (ptr AVPacket, int64)] =
   let encoder = initCodec(video.codec)
   if encoder == nil:
     return
 
-  let (spans, keyframes) = output.partialLosslessPlan(tl[], args, video, encoder.id)
+  let (spans, keyframes) = output.partialLosslessPlan(tl[], opts, video, encoder.id)
   if spans.len == 0:
     return
 
   (result.stream, result.packets) =
-    makePartialLossless(output, tl, args, video, cache, spans, keyframes,
+    makePartialLossless(output, tl, opts, video, cache, spans, keyframes,
       encoder.id, stop)
 
 proc dropUndecodableAudio*(tl: var v3, cache: MediaCache) =
@@ -129,7 +129,8 @@ proc dropUndecodableAudio*(tl: var v3, cache: MediaCache) =
               $avcodec_get_name(codecId)
     layer = kept
 
-proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
+proc makeMedia*(edit: EditOptions, opts: RenderOptions, inputVideo: VideoSettings,
+    audio: AudioSettings,
     tl: var v3, outputPath: string, rules: Rules, bar: Bar, cache: MediaCache) =
   var video = inputVideo
   # Before bakeTransitions: output streams are created from `tl` and their
@@ -140,9 +141,9 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   defer:
     for i in sourceEffectCount ..< renderTl.effects.len:
       renderTl.effects[i].free()
-  let includeVideo = not args.vn and rules.defaultVid notin [ID_NONE, ID_PNG]
-  let includeAudio = not args.an and rules.defaultAud != ID_NONE
-  let includeSubtitle = not args.sn and rules.defaultSub != ID_NONE
+  let includeVideo = not opts.removeVideo and rules.defaultVid notin [ID_NONE, ID_PNG]
+  let includeAudio = not opts.removeAudio and rules.defaultAud != ID_NONE
+  let includeSubtitle = not opts.removeSubtitles and rules.defaultSub != ID_NONE
   let renderVideo = includeVideo and renderTl.hasBaseVideo
   if renderVideo:
     # Of the caller's settings: a shrink below leaves a scale of its own.
@@ -151,8 +152,9 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
       let (width, height) = scaledVideoResolution(renderTl.res, video.scaleFactor)
       if not fits(width, height, limit):
         # Without a key, shrink to fit, unless the size was asked for exactly.
-        if licenseKeyProvided(args) or (scaleAsked and args.resolutionSet):
-          requireLicense(args, "render " & what & " above " & $limit, source)
+        if licenseKeyProvided(edit.licenseKey) or
+            (scaleAsked and edit.resolution.isSome):
+          requireLicense(edit.licenseKey, "render " & what & " above " & $limit, source)
         else:
           let fit = fitScale(renderTl.res[0], renderTl.res[1], limit)
           video.scales = @[Scale(factor: fit)]
@@ -166,13 +168,14 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
     limitTo(FREE_RENDER, "video", "cli-res")
 
   var options: OutputOptions
-  if args.fragmented and not args.noFragmented:
+  case opts.mux
+  of muxFragmented:
     options.add("frag_duration", "0.2")
     options.add("movflags", "empty_moov+default_base_moof+frag_keyframe+separate_moof")
-    if args.faststart:
-      warning "Fragmented is enabled, will not apply faststart."
-  elif not args.noFaststart:
+  of muxFaststart:
     options.add("movflags", "faststart")
+  of muxPlain:
+    discard
   if rules.format.name == "webp":
     # The muxer's own default plays an animation once and stops; a GIF's
     # repeats forever.
@@ -190,7 +193,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   defer:
     for closer in audioClosers: closer()
   output.options = options
-  output.streaming = args.fragmented and not args.noFragmented
+  output.streaming = opts.mux == muxFragmented
 
   var audCodec = ""
   if includeAudio:
@@ -222,19 +225,19 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
 
   if renderVideo:
     (vOutStream, videoPacketIter) =
-      output.makePartialLosslessVideo(addr renderTl, args, video, cache,
+      output.makePartialLosslessVideo(addr renderTl, opts, video, cache,
         addr stopVideo)
     partialLosslessVideo = vOutStream != nil
     if not partialLosslessVideo:
       (vEncCtx, vOutStream, videoFrameIter) =
-        makeNewVideoFrames(output, addr renderTl, args, video, cache,
+        makeNewVideoFrames(output, addr renderTl, opts, video, cache,
           stop = addr stopVideo)
 
   var audioStreams: seq[ptr AVStream] = @[]
   var audioEncoders: seq[ptr AVCodecContext] = @[]
   var audioFrameIters: seq[iterator(): (ptr AVFrame, int64)] = @[]
 
-  if includeAudio and args.mixAudioStreams and tl.a.len > 0:
+  if includeAudio and opts.mixAudioStreams and tl.a.len > 0:
     # Create a single audio stream for mixed output
     let hasAnyClips = tl.a.anyIt(it.len > 0)
 
@@ -375,7 +378,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   defer: av_packet_free(addr outPacket)
 
   # Attachments (fonts, cover art) are copied from the template file.
-  if not args.dn and tl.templateFile != nil:
+  if not opts.removeData and tl.templateFile != nil:
     if cache != nil:
       imageSourceCtx = cache.getContainer(tl.templateFile).formatContext
     else:
@@ -415,7 +418,7 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
           discard av_dict_copy(addr outStrm.metadata, strm.metadata, 0)
         imageStreams.add((outStrm, addr strm.attached_pic))
 
-  if not args.noChapters:
+  if opts.chapters:
     # A named marker starts a chapter that runs for its span or, being a
     # point, up to the next chapter: players expect chapters end to end.
     var named = tl.markers.filterIt(it.name != "")

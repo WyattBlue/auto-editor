@@ -425,7 +425,7 @@ proc evalEdit(e: EditExpr, container: InputContainer, input: string,
     of ekAll:
       return newSeq[bool](lengths.frameCount(container, input, tb))
 
-proc interpretEdit*(args: mainArgs, container: InputContainer, input: string,
+proc interpretEdit*(args: EditOptions, container: InputContainer, input: string,
     tb: AVRational, bar: Bar, lengths: var MediaLengths,
     fresh = false): seq[uint8] =
   ## `lengths` takes the input's length if the edit had to find it. `fresh`
@@ -450,7 +450,7 @@ proc interpretEdit*(args: mainArgs, container: InputContainer, input: string,
       if mask[i] and lbl > result[i]:
         result[i] = lbl
 
-proc interpretEdit*(args: mainArgs, container: InputContainer, input: string,
+proc interpretEdit*(args: EditOptions, container: InputContainer, input: string,
     tb: AVRational, bar: Bar): seq[uint8] =
   var lengths: MediaLengths
   interpretEdit(args, container, input, tb, bar, lengths)

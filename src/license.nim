@@ -213,12 +213,12 @@ proc warnIfOutOfPeriod(payload: JsonNode) =
     warning &"License update period ended on {expires}. " &
       "Newer auto-editor releases may require a renewal."
 
-proc requireLicense*(args: mainArgs, feature, source: string) =
+proc requireLicense*(licenseKey, feature, source: string) =
   ## Gate a paid feature behind a valid license key. The key comes from
-  ## `-k`/`--license-key` (stored on `args`) or the `AE_PRIVATE_LK` env var;
+  ## `licenseKey` (`-k`/`--license-key`) or the `AE_PRIVATE_LK` env var;
   ## either may be `@path` to read a license file instead.
   ## Errors (and exits) with a feature-specific message when no valid key is set.
-  var key = args.licenseKey
+  var key = licenseKey
   if key == "":
     key = getEnv("AE_PRIVATE_LK", "")
   if key.startsWith('@'):
@@ -258,5 +258,5 @@ proc requireLicense*(args: mainArgs, feature, source: string) =
   else:
     error reason
 
-proc licenseKeyProvided*(args: mainArgs): bool {.raises: [].} =
-  args.licenseKey != "" or getEnv("AE_PRIVATE_LK", "") != ""
+proc licenseKeyProvided*(licenseKey: string): bool {.raises: [].} =
+  licenseKey != "" or getEnv("AE_PRIVATE_LK", "") != ""

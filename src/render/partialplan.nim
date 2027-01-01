@@ -212,12 +212,12 @@ proc scanGops(input: InputContainer, stream: ptr AVStream, fps: AVRational,
       inc write
   result.keyframes.setLen(write)
 
-proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
+proc partialLosslessPlan*(output: OutputContainer, tl: v3, opts: RenderOptions,
     video: VideoSettings, codecId: AVCodecID):
     tuple[spans: seq[SmartSpan], keyframes: seq[int64]] =
   ## The spans to copy and to encode, with the source's keyframes, or no spans
   ## when the render has to encode every frame.
-  if args.noPartialLossless:
+  if not opts.partialLossless:
     return
 
   # A render that could have copied and didn't is otherwise only slower.
@@ -383,7 +383,7 @@ func holdsFrames(tb, frameTb: AVRational): bool =
   (frameTb.num.int64 * tb.den.int64) mod (frameTb.den.int64 * tb.num.int64) == 0
 
 proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
-    args: mainArgs, video: VideoSettings, cache: MediaCache,
+    opts: RenderOptions, video: VideoSettings, cache: MediaCache,
     spans: seq[SmartSpan], keyframes: seq[int64], codecId: AVCodecID,
     stop: ptr Atomic[bool] = nil):
     (ptr AVStream, iterator(): (ptr AVPacket, int64)) =
@@ -478,7 +478,7 @@ proc makePartialLossless*(output: var OutputContainer, timeline: ptr v3,
     if span.rendered: blends.add span.srcStart .. span.srcEnd - 1
   if blends.len > 0:
     (blendEncoder, _, blended) = makeNewVideoFrames(output, timeline,
-      args, video, cache, only = blends, encode = false, stop = stop)
+      opts, video, cache, only = blends, encode = false, stop = stop)
 
   debug &"Using {label} partial-lossless rendering: copying " &
     &"{stats.copiedFrames}/{tl.len} frames across {spans.len} spans " &

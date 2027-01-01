@@ -528,11 +528,11 @@ proc silenceHolds*(tl: var v3) =
       if clip.src != nil and tl.effects[clip.effects].hasHold:
         clip.src = nil
 
-proc applyArgs*(tl: var v3, args: mainArgs, audio: AudioSettings) =
+proc applyArgs*(tl: var v3, args: EditOptions, audio: AudioSettings) =
   if args.sampleRate != -1:
     tl.sr = args.sampleRate
-  if args.resolution[0] != 0:
-    tl.res = args.resolution
+  if args.resolution.isSome:
+    tl.res = args.resolution.get
   # A 4:2:0 picture has half a chroma sample to an odd row or column, and
   # filters and encoders each round that their own way. An odd source, or an
   # editor's odd sequence, loses the row or column instead.

@@ -78,7 +78,7 @@ proc dropUnused(s: PreviewSession, used: seq[ptr string]) =
 type PreviewRender* = ref object
   ## Video and audio are pulled separately so the caller can keep them in
   ## step. Single-threaded: drive it from one thread.
-  args: mainArgs
+  opts: EditOptions
   interner: StringInterner
   session: PreviewSession
   failed: bool # a frame raised partway through decoding
@@ -97,25 +97,26 @@ type PreviewRender* = ref object
   sar*: AVRational ## the output's sample aspect ratio; scaled frames don't carry it
   hasVideo*, hasAudio*: bool
 
-proc openPreview*(args: sink mainArgs, startSeconds, scale: float64,
-    withAudio = true, session: PreviewSession = nil): PreviewRender =
-  ## The edit `args` describes, from `startSeconds` into the result, at
+proc openPreview*(options: sink EditOptions, startSeconds, scale: float64,
+    withAudio = true, session: PreviewSession = nil,
+    render = RenderOptions()): PreviewRender =
+  ## The edit `options` describes, from `startSeconds` into the result, at
   ## `scale` of the timeline's frame size. Audio comes stereo at the
   ## timeline's rate, without normalization (which measures the whole
-  ## timeline first). Owns `args` (its actions are freed on `close`).
+  ## timeline first). Owns `options` (its actions are freed on `close`).
   ## With `session`, sources opened and decoded by its earlier renders are
   ## reused, and stay open in it after `close`.
-  let r = PreviewRender(args: args, session: session)
+  let r = PreviewRender(opts: options, session: session)
   # ffv1 never encodes; it only settles the pixel format.
   let video = VideoSettings(codec: "ffv1", scales: @[Scale(factor: scale)])
   let audio = AudioSettings(layout: "stereo")
   let built =
     if session != nil:
       session.dropChanged()
-      buildTimeline(r.args, audio, session.interner, initBar(BarType.none),
+      buildTimeline(r.opts, audio, session.interner, initBar(BarType.none),
         session.probes)
     else:
-      buildTimeline(r.args, audio, r.interner, initBar(BarType.none))
+      buildTimeline(r.opts, audio, r.interner, initBar(BarType.none))
   r.tl = built.tl
   if session != nil:
     var used = r.tl.uniqueSources.toSeq
@@ -140,7 +141,7 @@ proc openPreview*(args: sink mainArgs, startSeconds, scale: float64,
     r.output = openWrite("preview.mkv")
     var stream: ptr AVStream
     (r.encoder, stream, r.video) = makeNewVideoFrames(r.output, addr r.renderTl,
-      r.args, video, r.cache, start, addr r.stop,
+      render, video, r.cache, start, addr r.stop,
       if session != nil: session.sources else: nil)
     r.sar = r.encoder.sample_aspect_ratio
     r.hasVideo = true
@@ -189,7 +190,7 @@ proc close*(r: PreviewRender) =
   r.output.abandon()
   for i in r.sourceEffects ..< r.renderTl.effects.len:
     r.renderTl.effects[i].free()
-  freeActions(r.args, r.tl)
+  freeActions(r.opts, r.tl)
   if r.session == nil:
     if r.cache != nil: r.cache.close()
     r.interner.cleanup()

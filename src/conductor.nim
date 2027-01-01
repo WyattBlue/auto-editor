@@ -9,7 +9,7 @@ import ./util/[bar, color, parse, rational, rules, timecode]
 when not defined(emscripten):
   from std/browsers import openDefaultBrowser
 
-proc freeActions*(args: mainArgs, tl: v3) =
+proc freeActions*(args: EditOptions, tl: v3) =
   ## CLI actions are copied into the timeline, so release each shared buffer
   ## exactly once.
   var freed: HashSet[int]
@@ -297,8 +297,8 @@ proc setVideoCodec(inCodec: string, src: MediaInfo, rule: Rules,
     return $avcodec_get_name(codecId)
   return $avcodec_get_name(rule.defaultVid)
 
-proc applyAdds(tl: var v3, args: var mainArgs,
-    interner: var StringInterner, probes: Probes) {.raises: [AutoEditorError].} =
+proc applyAdds(tl: var v3, args: var EditOptions,
+    interner: var StringInterner, probes: Probes, mixAudio: var bool) {.raises: [AutoEditorError].} =
   ## Inject `add:` overlays as new layers. Each spec overlays its source on
   ## every base-layer (v[0]) clip whose section matches the spec's selector
   ## (0 = silent, 1 = normal), spanning the same timeline range. With
@@ -409,7 +409,7 @@ proc applyAdds(tl: var v3, args: var mainArgs,
       if audioGen:
         tl.langs.add toLang("und")
         tl.a.add track
-        args.mixAudioStreams = true
+        mixAudio = true
       else:
         # The overlay's own audio, one layer per stream, on the same sections as
         # its picture so the two stay in sync.
@@ -419,11 +419,11 @@ proc applyAdds(tl: var v3, args: var mainArgs,
             clip.stream = int16(stream)
           tl.langs.add mis[i].a[stream].lang
           tl.a.add atrack
-          args.mixAudioStreams = true
+          mixAudio = true
   tl.updateNumberOfSrc()
 
-proc applyLayers(tl: var v3, args: var mainArgs, interner: var StringInterner,
-    probes: Probes) =
+proc applyLayers(tl: var v3, args: var EditOptions, interner: var StringInterner,
+    probes: Probes, mixAudio: var bool) =
   ## Composite `args.layers` over the edit as the desktop app's
   ## buildOverlayJson does: the last layer lowest, the first on top, each
   ## clamped to [start, finish) of the output.
@@ -486,7 +486,7 @@ proc applyLayers(tl: var v3, args: var mainArgs, interner: var StringInterner,
         for clip in atrack.mitems: clip.stream = int16(stream)
         tl.langs.add mi.a[stream].lang
         tl.a.add atrack
-        args.mixAudioStreams = true
+        mixAudio = true
   tl.updateNumberOfSrc()
 
 type BuiltTimeline* = object
@@ -495,8 +495,9 @@ type BuiltTimeline* = object
   mi*: MediaInfo
   lengths*: MediaLengths ## of the inputs whose length the edit had to find
   media*: seq[string] ## the inputs read as media, in order; none if the timeline was imported
+  mixAudio*: bool ## an overlay's sound has to be mixed into the base's to be heard
 
-proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
+proc buildTimeline*(args: var EditOptions, audio: AudioSettings,
     interner: var StringInterner, bar: Bar, probes: Probes = nil,
     keepOpen = true): BuiltTimeline =
   ## Analyze the inputs and decide every cut without exporting anything.
@@ -509,6 +510,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
   var lengths = (if probes != nil: probes.lengths else: default(MediaLengths))
   var media: seq[string]
   var markersPlaced = false
+  var mixAudio = false
   if args.inputs.len == 0 and not stdin.isatty():
     let stdinContent = readAll(stdin)
     tlV3 = readJson(stdinContent, interner, probes)
@@ -618,7 +620,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
         for sIdx in 0 ..< args.setAction.len:
           let actionRange = args.setAction[sIdx]
           let span = (actionRange[1], actionRange[2])
-          if sIdx < args.setActionAppend.len and args.setActionAppend[sIdx]:
+          if actionRange.append:
             let remap = appendIndices(actionMap, actionRange[0], sIdx, appended)
             if args.setActionConcat:
               let lo = max(toTb(span[0], tbf) - concatOffset, 0)
@@ -667,8 +669,8 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
 
       tlV3.mapMarkers(args.markers)
       markersPlaced = true
-      applyAdds(tlV3, args, interner, probes)
-      applyLayers(tlV3, args, interner, probes)
+      applyAdds(tlV3, args, interner, probes, mixAudio)
+      applyLayers(tlV3, args, interner, probes, mixAudio)
       tlV3.applyArgs(args, audio)
       if args.transition.sign > 0:
         tlV3.addTransitions(args.transitionKind,
@@ -681,7 +683,7 @@ proc buildTimeline*(args: var mainArgs, audio: AudioSettings,
     warning "Markers in source time only apply to media inputs; left out"
   if probes != nil: probes.lengths = lengths
   BuiltTimeline(tl: tlV3, usePath: usePath, mi: mi, lengths: lengths,
-    media: media)
+    media: media, mixAudio: mixAudio)
 
 type EditPlan* = object
   tb*: AVRational
@@ -692,7 +694,7 @@ type EditPlan* = object
   sourceFrames*: seq[int64] ## each input's length, in that order
   markers*: seq[Marker]
 
-proc planEdit*(args: var mainArgs): EditPlan =
+proc planEdit*(args: var EditOptions): EditPlan =
   ## Decide every cut without rendering anything. Layers and placed
   ## transitions are dropped from `args`: they'd make the edit more than a
   ## list of cuts. Frees `args`' actions, as `editMedia` does.
@@ -728,132 +730,88 @@ proc planEdit*(args: var mainArgs): EditPlan =
     result.chunks.add (start + offset, stop + offset, speed, actions)
     prevEnd = stop
   if prevEnd > 0: result.sourceFrames.add prevEnd
+type TimelineExport* = range[exV1 .. exEdl]
+  ## The exports that write a timeline for an editor, or as JSON, not media.
 
-proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
-    startTime: float = log.start) =
-  av_log_set_level(AV_LOG_QUIET)
-
-  var tlV3: v3
-  var interner: StringInterner
-  var output: string
-  var usePath: string = ""
-  var mi: MediaInfo
-  defer: interner.cleanup()
-  defer: freeActions(args, tlV3)
-
-  if args.progress == machine and args.output != "-":
-    conwrite "Starting"
-
-  let bar = initBar(args.progress)
-  defer: bar.destroy()
-
-  let probes = newProbes()
-  defer: probes.close()
-
-  let built = buildTimeline(args, audio, interner, bar, probes, keepOpen = false)
-  tlV3 = built.tl
-  usePath = built.usePath
-  mi = built.mi
-
-  # Before the output is planned: stats write none, so need no name for one.
-  if args.preview:
-    preview(tlV3, built.media, built.lengths)
-    return
-
-  var exportKind: ExportKind
-  var formatName: string
-  var tlName: string
-  let hasVideo = tlV3.v.len > 0 and not args.vn
-  if args.`export`.kind == exAuto:
-    let plan = setOutput(args.output, exAuto, usePath, args.urlInput, hasVideo)
-    (output, exportKind, formatName) = (plan.path, plan.kind, plan.formatName)
-    tlName = args.`export`.name
-  else:
-    exportKind = args.`export`.kind
-    tlName = args.`export`.name
-    let plan = setOutput(args.output, exportKind, usePath, args.urlInput, hasVideo)
-    (output, formatName) = (plan.path, plan.formatName)
-
-  # Writing over a file while it's still being read loses it.
-  var inputs = args.inputs
-  for src in tlV3.uniqueSources:
+proc overInput(inputs: seq[string], tl: v3, path: string): bool =
+  ## Whether `path` is a file the edit reads.
+  var inputs = inputs
+  for src in tl.uniqueSources:
     inputs.add src[]
-  proc overInput(path: string): bool =
-    inputs.anyIt(isSameFile(it, path))
-  if output != "-" and overInput(output):
-    error &"The output would overwrite an input: {output}"
+  inputs.anyIt(isSameFile(it, path))
 
+proc requireTimelineLicense(licenseKey: string, tl: v3) =
   # Timeline/project exports that draw from more than one source remain a paid
   # feature. Rendered media is handled in makeMedia, where an unlicensed render
   # can continue at SD resolution. This also covers timelines imported from a
   # file/stdin, which never pass through the CLI-level checks.
-  if tlV3.numberOfSrc > 1 and
-      exportKind notin {exDefault, exClipSequence}:
-    requireLicense(args, "export a timeline with multiple sources",
+  if tl.numberOfSrc > 1:
+    requireLicense(licenseKey, "export a timeline with multiple sources",
       "cli-multi-src")
 
-  if exportKind notin {exDefault, exClipSequence} and
-      (inputVideo.vfr or inputVideo.frameRate.isValid):
-    warning "--frame-rate only sets a rendered video's rate; " &
-      "--time-base sets a timeline's"
-  warnDrops(tlV3, exportKind)
-  if exportKind.isEditorExport:
-    tlV3.silenceHolds()
+proc writeTimeline(tl: var v3, interner: var StringInterner, probes: Probes,
+    kind: TimelineExport, output, name: string) =
+  ## `tl` is changed into what `kind` can hold: a caller that goes on using
+  ## its timeline gives a clone.
+  warnDrops(tl, kind)
+  if kind.isEditorExport:
+    tl.silenceHolds()
 
-  case exportKind:
+  case kind:
   of exV1, exV2, exV3:
-    exportJsonTl(tlV3, exportKind, output)
-    return
+    exportJsonTl(tl, kind, output)
   of exPremiere:
-    fcp7WriteXml(tlName, output, tlV3, probes)
-    return
+    fcp7WriteXml(name, output, tl, probes)
   of exFinalCutPro:
-    fcp11WriteXml(tlName, output, tlV3, probes, resolve = false)
-    return
+    fcp11WriteXml(name, output, tl, probes, resolve = false)
   of exResolve:
-    tlV3.setStreamTo0(interner)
-    fcp11WriteXml(tlName, output, tlV3, probes, resolve = true)
-    return
+    tl.setStreamTo0(interner)
+    fcp11WriteXml(name, output, tl, probes, resolve = true)
   of exShotcut:
-    shotcutWriteMlt(output, tlV3)
-    return
+    shotcutWriteMlt(output, tl)
   of exKdenlive:
-    kdenliveWrite(output, tlV3, probes)
-    return
+    kdenliveWrite(output, tl, probes)
   of exPremiereOtio:
-    otioWrite(tlName, output, tlV3, probes)
-    return
+    otioWrite(name, output, tl, probes)
   of exEdl:
-    edlWrite(tlName, output, tlV3)
-    return
-  of exDefault, exClipSequence:
-    discard
-  of exAuto:
-    error "Internal error: unresolved automatic export format"
+    edlWrite(name, output, tl)
 
+type DeviceAsk = tuple[faststart, noFragmented, isUrl: bool]
+  ## What only a command line says: the flags given by name, which a device
+  ## can't always honor, and whether the input was downloaded.
+
+proc renderMedia(edit: EditOptions, render: RenderOptions, tl: var v3,
+    probes: Probes, mi: MediaInfo, plan: OutputPlan, namedOutput: bool,
+    inputVideo: VideoSettings, audio: AudioSettings, bar: Bar,
+    ask: DeviceAsk = (false, false, false)): bool =
+  ## Render `tl` as `plan` has it, a clip sequence included, with the
+  ## inputs' subtitle sidecars retimed beside it. `namedOutput` is whether
+  ## the output's name was asked for. Returns whether it went to a device.
+  var opts = render
+  let (output, formatName) = (plan.path, plan.formatName)
   if output == "-":
     error "Exporting media files to stdout is not supported."
 
   let rule = initRules(formatName)
   let device = isDevicePath(output)
   if device:
-    let mux = deviceMux($rule.format.name, isPipePath(output), args.faststart,
-      args.noFragmented)
+    let mux = deviceMux($rule.format.name, isPipePath(output), ask.faststart,
+      ask.noFragmented)
     if mux.warning != "":
       warning mux.warning
-    args.faststart = false
-    args.noFaststart = true
     if mux.fragment:
-      args.fragmented = true
+      opts.mux = muxFragmented
+    elif opts.mux == muxFaststart:
+      opts.mux = muxPlain
   var video = inputVideo
-  video.codec = setVideoCodec(video.codec, mi, rule, args.urlInput)
+  video.codec = setVideoCodec(video.codec, mi, rule, ask.isUrl)
   let cache = newMediaCache()
   defer: cache.close()
 
-  if exportKind == exClipSequence:
+  if plan.kind == exClipSequence:
     if device:
       error "clip-sequence export writes several files; --output must be a file path"
-    if not tlV3.isLinear:
+    if not tl.isLinear:
       error "Timeline too complex to use clip-sequence export"
 
     func appendFilename(path, val: string): string =
@@ -861,11 +819,11 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
       return (dir / name) & val & ext
 
     var clips2: seq[Clip2] = @[]
-    for clip in tlV3.clips2:
-      if not tlV3.effects[clip.effect].isCut:
+    for clip in tl.clips2:
+      if not tl.effects[clip.effect].isCut:
         clips2.add(clip)
 
-    let unique = tlV3.uniqueSources()
+    let unique = tl.uniqueSources()
     if unique.len > 1:
       error "clip-sequence export only supports one input source"
     var src: ptr string
@@ -882,25 +840,26 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
     var clipPaths: seq[string]
     for clipNum in 0 ..< clips2.len:
       clipPaths.add appendFilename(output, &"-{clipNum}")
-      if overInput(clipPaths[^1]):
+      if overInput(edit.inputs, tl, clipPaths[^1]):
         error &"The output would overwrite an input: {clipPaths[^1]}"
 
     for clipNum, clip2 in clips2.pairs:
-      var myTimeline = toNonLinear2(src, tlV3.tb, mi, @[clip2], tlV3.effects)
-      applyArgs(myTimeline, args, audio)
-      makeMedia(args, video, audio, myTimeline, clipPaths[clipNum], rule, bar, cache)
+      var myTimeline = toNonLinear2(src, tl.tb, mi, @[clip2], tl.effects)
+      applyArgs(myTimeline, edit, audio)
+      makeMedia(edit, opts, video, audio, myTimeline, clipPaths[clipNum], rule, bar,
+        cache)
   else:
-    makeMedia(args, video, audio, tlV3, output, rule, bar, cache)
+    makeMedia(edit, opts, video, audio, tl, output, rule, bar, cache)
 
   # Retiming embedded subtitles is handled by makeMedia. Also retime every
   # subtitle-only sibling of each original media input into its own sidecar,
   # named after the output, which a device has no room for.
-  for input in (if device: @[] else: args.inputs):
+  for input in (if device: @[] else: edit.inputs):
     let (inputDir, inputName, _) = agSplitFile(input)
     var inputLayer: seq[Clip]
     let baseLayer =
-      if tlV3.v.len > 0: tlV3.v[0]
-      elif tlV3.a.len > 0: tlV3.a[0]
+      if tl.v.len > 0: tl.v[0]
+      elif tl.a.len > 0: tl.a[0]
       else: @[]
     for clip in baseLayer:
       if clip.src != nil and clip.src[] == input:
@@ -925,19 +884,76 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
           if isSubtitleOnly:
             let (subDir, subName, subExt) = agSplitFile(sibling)
             var altered = (subDir / subName) & "_ALTERED" & subExt
-            if args.output != "":
+            if namedOutput:
               let (outDir, outName, _) = agSplitFile(output)
               altered =
-                if args.inputs.len == 1: (outDir / outName) & subName[inputName.len .. ^1] & subExt
+                if edit.inputs.len == 1: (outDir / outName) & subName[inputName.len .. ^1] & subExt
                 else: (outDir / subName) & "_ALTERED" & subExt
               # Named after the output, it can land on the source's own
               # sidecar, or on another one (`-o video.fr.mp4` beside
               # video.srt and video.fr.srt).
               if siblings.anyIt(isSameFile(it, altered)):
                 altered = (subDir / subName) & "_ALTERED" & subExt
-            if overInput(altered):
+            if overInput(edit.inputs, tl, altered):
               error &"The subtitle would overwrite an input: {altered}"
-            makeAlteredSubtitle(sibling, altered, inputLayer, tlV3.effects, tlV3.tb)
+            makeAlteredSubtitle(sibling, altered, inputLayer, tl.effects, tl.tb)
+  device
+
+proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
+    startTime: float = log.start) =
+  av_log_set_level(AV_LOG_QUIET)
+
+  var tl: v3
+  var interner: StringInterner
+  defer: interner.cleanup()
+  defer: freeActions(args, tl)
+
+  if args.progress == machine and args.output != "-":
+    conwrite "Starting"
+
+  let bar = initBar(args.progress)
+  defer: bar.destroy()
+
+  let probes = newProbes()
+  defer: probes.close()
+
+  let built = buildTimeline(args, audio, interner, bar, probes, keepOpen = false)
+  tl = built.tl
+
+  # Before the output is planned: stats write none, so need no name for one.
+  if args.preview:
+    preview(tl, built.media, built.lengths)
+    return
+
+  var render = args.renderOptions
+  render.mixAudioStreams = render.mixAudioStreams or built.mixAudio
+  let hasVideo = tl.v.len > 0 and not render.removeVideo
+  let plan = setOutput(args.output, args.`export`.kind, built.usePath,
+    args.urlInput, hasVideo)
+
+  # Writing over a file while it's still being read loses it.
+  if plan.path != "-" and overInput(args.inputs, tl, plan.path):
+    error &"The output would overwrite an input: {plan.path}"
+
+  var device = false
+  case plan.kind
+  of exAuto:
+    error "Internal error: unresolved automatic export format"
+  of exDefault, exClipSequence:
+    # A device warns of its own that it can't take faststart.
+    if render.mux == muxFragmented and args.faststart and
+        not isDevicePath(plan.path):
+      warning "Fragmented is enabled, will not apply faststart."
+    device = renderMedia(args, render, tl, probes, built.mi, plan,
+      args.output != "", inputVideo, audio, bar,
+      (args.faststart, args.noFragmented, args.urlInput))
+  else:
+    requireTimelineLicense(args.licenseKey, tl)
+    if inputVideo.vfr or inputVideo.frameRate.isValid:
+      warning "--frame-rate only sets a rendered video's rate; " &
+        "--time-base sets a timeline's"
+    writeTimeline(tl, interner, probes, plan.kind, plan.path, args.`export`.name)
+    return
 
   bar.destroy()
 
@@ -946,4 +962,89 @@ proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSetti
 
   when not defined(emscripten):
     if args.open and not (args.noOpen or device):
-      openDefaultBrowser(output)
+      openDefaultBrowser(plan.path)
+
+type Edit* = ref object
+  ## The edit of some inputs, decided once and exported as often as wanted.
+  ## `close` it when done.
+  opts: EditOptions
+  tl: v3
+  interner: StringInterner
+  probes: Probes
+  usePath: string
+  mi: MediaInfo
+  mixAudio: bool
+  closed: bool
+
+proc close*(e: Edit) =
+  if e.closed: return
+  e.closed = true
+  e.probes.close()
+  freeActions(e.opts, e.tl)
+  e.interner.cleanup()
+  reset(e.tl)
+
+func timeline*(e: Edit): lent v3 = e.tl
+
+proc makeEdit*(options: sink EditOptions): Edit =
+  ## Analyze the inputs and decide every cut. Owns `options`: its actions
+  ## are freed on `close`.
+  if options.inputs.len == 0:
+    error "An edit needs an input file"
+  av_log_set_level(AV_LOG_QUIET)
+  result = Edit(opts: options, probes: newProbes())
+  # A job's hooks make their own bar of this one.
+  let bar = initBar(BarType.none)
+  defer: bar.destroy()
+  try:
+    var built = buildTimeline(result.opts, AudioSettings(), result.interner,
+      bar, result.probes, keepOpen = false)
+    result.tl = move(built.tl)
+    result.usePath = built.usePath
+    result.mi = built.mi
+    result.mixAudio = built.mixAudio
+  except CatchableError:
+    result.close()
+    raise
+
+proc makeEdit*(inputs: openArray[string], expr = edit(audioMethod())): Edit =
+  ## Keep the frames of `inputs` that `expr` marks, with every other option
+  ## at its default.
+  makeEdit(EditOptions(inputs: @inputs, edit: expr))
+
+proc makeEdit*(inputs: openArray[string], m: EditMethod): Edit =
+  makeEdit(inputs, edit(m))
+
+proc planFor(e: Edit, output: string, kind: ExportKind, hasVideo: bool): OutputPlan =
+  if e.closed:
+    error "The edit is closed"
+  result = setOutput(output, kind, e.usePath, isUrl = false, hasVideo = hasVideo)
+  if result.path != "-" and overInput(e.opts.inputs, e.tl, result.path):
+    error &"The output would overwrite an input: {result.path}"
+
+proc write*(e: Edit, format: TimelineExport, output = "",
+    name = "Auto-Editor Media Group"): string {.discardable.} =
+  ## Write the edit as a timeline called `name`, and return where: `output`,
+  ## or with none, beside the first input.
+  let plan = e.planFor(output, format, e.tl.v.len > 0)
+  requireTimelineLicense(e.opts.licenseKey, e.tl)
+  var tl = e.tl.clone()
+  writeTimeline(tl, e.interner, e.probes, format, plan.path, name)
+  plan.path
+
+proc render*(e: Edit, output = "", video = VideoSettings(),
+    audio = AudioSettings(), options = RenderOptions()): string {.discardable.} =
+  ## Render the edit as media, and return where: `output`, or with none,
+  ## beside the first input.
+  let plan = e.planFor(output, exDefault,
+    e.tl.v.len > 0 and not options.removeVideo)
+  var tl = e.tl.clone()
+  if audio.layout != "":
+    tl.layout = initLayout(audio.layout)
+  var opts = options
+  opts.mixAudioStreams = opts.mixAudioStreams or e.mixAudio
+  let bar = initBar(BarType.none)
+  defer: bar.destroy()
+  discard renderMedia(e.opts, opts, tl, e.probes, e.mi, plan, output != "",
+    video, audio, bar)
+  plan.path
