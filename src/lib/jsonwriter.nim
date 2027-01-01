@@ -158,3 +158,13 @@ proc abandon*(w: var JsonWriter) {.raises: [].} =
   ## Closes the file of a document that won't be finished.
   if w.f != nil and w.f != stdout: w.f.close()
   w.f = nil
+
+proc writeJson*(path: string, node: JsonNode, indent = 2) {.raises: [IOError].} =
+  ## `pretty(node, indent)` written to `path`, without holding it as a string.
+  var w = openJsonWriter(path, indent)
+  try:
+    w.add node
+    w.finish()
+  except IOError:
+    w.abandon()
+    raise

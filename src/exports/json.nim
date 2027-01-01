@@ -1,6 +1,6 @@
 import std/[json, sequtils]
 import ../[action, ffmpeg, log, timeline]
-import ../lib/[lang, paths]
+import ../lib/[jsonwriter, lang]
 import ../util/color
 
 func effectGroupStrs(actions: Actions): seq[string] {.raises: [].} =
@@ -153,8 +153,5 @@ proc exportJsonTl*(tlV3: v3, `export`: ExportKind, output: string) =
   else:
     tlJson = %tlV3
 
-  if output == "-":
-    echo pretty(tlJson)
-  else:
-    try: writeWhole(output, pretty(tlJson))
-    except IOError: error "Cannot write to: " & output
+  try: writeJson(output, tlJson)
+  except IOError: error "Cannot write to: " & output

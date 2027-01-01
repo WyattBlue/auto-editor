@@ -89,24 +89,46 @@ type XmlWriter = object
 
 const flushSize = 1 shl 16
 
+proc addRun(buf: var string, s: string, first, last: int) {.inline.} =
+  ## `s[first .. last]`, which may be empty.
+  let n = last - first + 1
+  if n > 0:
+    let at = buf.len
+    buf.setLen at + n
+    copyMem(addr buf[at], unsafeAddr s[first], n)
+
+# Most text has nothing to escape, so what lies between the characters that
+# do is added a run at a time; adding each character costs several times more.
+template addEscapedRuns(buf: var string, s: string, special: set[char],
+    escape: untyped) =
+  var start = 0
+  for i in 0 ..< s.len:
+    let c {.inject.} = s[i]
+    if c in special:
+      buf.addRun(s, start, i - 1)
+      start = i + 1
+      escape
+
+  buf.addRun(s, start, s.high)
+
+# XML 1.0 has no way to write the control characters other than tab, line
+# feed and carriage return, escaped or not: a file holding one doesn't open.
+const unwritable = {'\x00'..'\x08', '\x0b', '\x0c', '\x0e'..'\x1f'}
+
 proc addEscaped(buf: var string, s: string) =
-  for c in s:
+  addEscapedRuns(buf, s, unwritable + {'<', '>', '&', '"', '\''}):
     case c
     of '<': buf.add "&lt;"
     of '>': buf.add "&gt;"
     of '&': buf.add "&amp;"
     of '"': buf.add "&quot;"
     of '\'': buf.add "&apos;"
-    of '\t', '\n', '\r': buf.add c
-    # XML 1.0 has no way to write the other control characters, escaped or
-    # not: a file holding one doesn't open.
-    of '\x00'..'\x08', '\x0b', '\x0c', '\x0e'..'\x1f': discard
-    else: buf.add c
+    else: discard
 
 proc addEscapedAttr(buf: var string, s: string) =
   # A parser turns a literal tab, line feed or carriage return in an attribute
   # value into a space, so those are written as character references.
-  for c in s:
+  addEscapedRuns(buf, s, unwritable + {'<', '>', '&', '"', '\t', '\n', '\r'}):
     case c
     of '<': buf.add "&lt;"
     of '>': buf.add "&gt;"
@@ -115,18 +137,20 @@ proc addEscapedAttr(buf: var string, s: string) =
     of '\t': buf.add "&#9;"
     of '\n': buf.add "&#10;"
     of '\r': buf.add "&#13;"
-    of '\x00'..'\x08', '\x0b', '\x0c', '\x0e'..'\x1f': discard
-    else: buf.add c
+    else: discard
 
 func hasText(n: XmlNode): bool =
   for c in n.children:
     if c.kind != xnElement: return true
   false
 
+const spaces = "                                                                                "
+
 proc addIndent(buf: var string, indent: int, addNewLines: bool) =
   if addNewLines:
     buf.add '\n'
-  for _ in 1 .. indent:
+  buf.addRun(spaces, 0, min(indent, spaces.len) - 1)
+  for _ in spaces.len + 1 .. indent:
     buf.add ' '
 
 proc write(w: var XmlWriter, n: XmlNode, indent: int, addNewLines,
