@@ -45,7 +45,7 @@ type CliOption* = enum
     coOutputFormat, coYtDlpExtras, coProgress, coQuiet, coPreview, coVn, coAn, coSn,
     coDn, coFaststart, coNoFaststart, coFragmented, coNoFragmented, coChapters,
     coNoChapters, coVcodec, coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt,
-    coScale, coFont, coNoSeek, coNoPartialLossless, coAcodec, coLayout, coAudioBitrate,
+    coColorRange, coScale, coFont, coNoSeek, coNoPartialLossless, coAcodec, coLayout, coAudioBitrate,
     coMixAudioStreams, coAudioNormalize, coOpen, coNoOpen, coKey, coShowVersion, coWebCodecs, coWhen
 
 type OptDef* = object
@@ -287,6 +287,9 @@ Set the video's frame rate, or `vfr` to show each source frame once, at its own 
     help: "Set the video encoder's preset (e.g. ultrafast, medium, slow)"),
   OptDef(names: "-pix_fmt, --pix-fmt", c: cVid, datum: coPixFmt, metavar: "FMT",
     help: "Set the output pixel format (e.g. yuv420p, yuv420p10le)"),
+  OptDef(names: "-color_range, --color-range", c: cVid, datum: coColorRange,
+    metavar: "RANGE",
+    help: "Convert the output video to a color range: tv (limited) or pc (full). The default keeps the first video's"),
   OptDef(names: "--scale", c: cVid, datum: coScale, metavar: "NUM[:ALGO],...",
     help: "Scale the output video's resolution by NUM factor. ALGO picks how: neighbor, bilinear, bicubic (the default), area, lanczos, spline, gauss, sinc. Comma-separated steps run one after another, e.g. `2:neighbor,1.5:bilinear` keeps pixel art crisp at 3x"),
   OptDef(names: "--font", c: cVid, datum: coFont, metavar: "PATH",

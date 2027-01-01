@@ -112,6 +112,10 @@ type
     saSinc = "sinc"
     saLanczos = "lanczos"
     saSpline = "spline"
+  ColorRange* = enum
+    crSource = "source" ## as the first video has it
+    crLimited = "tv"
+    crFull = "pc"
   Scale* = object
     factor*: float64
     algo*: ScaleAlgo
@@ -120,6 +124,7 @@ type
     profile*: string = ""
     preset*: string = ""
     pixFmt*: string = ""
+    colorRange*: ColorRange
     scales*: seq[Scale]
     frameRate*: AVRational = AVRational(num: 0, den: 0)
     bitrate*: int64 = -1

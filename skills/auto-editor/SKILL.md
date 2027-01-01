@@ -132,6 +132,7 @@ auto-editor video.mp4 -b:v 230k              # target a bitrate to shrink the fi
 auto-editor video.mp4 -crf 23 -preset medium # quality-based encoding
 auto-editor video.mp4 --scale 0.5            # halve the resolution
 auto-editor video.mp4 --scale 2:neighbor,1.5:bilinear # chained steps, each NUM[:ALGO]
+auto-editor video.mp4 -color_range pc       # convert to full range (tv: limited)
 auto-editor video.mp4 -anorm ebu             # EBU R128 loudness normalize (or peak:-3)
 ```
 

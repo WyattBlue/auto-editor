@@ -113,6 +113,14 @@ const AV_PIX_FMT_FLAG_PLANAR* = 1'u64 shl 4
 const AV_PIX_FMT_FLAG_RGB* = 1'u64 shl 5
 const AV_PIX_FMT_FLAG_ALPHA* = 1'u64 shl 7
 
+func limitedTwin*(format: AVPixelFormat): AVPixelFormat =
+  ## The format with a full-range one's planes, which leaves the range to
+  ## `color_range`, or none for any other format.
+  if format == AV_PIX_FMT_YUVJ420P: AV_PIX_FMT_YUV420P
+  elif format == AV_PIX_FMT_YUVJ422P: AV_PIX_FMT_YUV422P
+  elif format == AV_PIX_FMT_YUVJ444P: AV_PIX_FMT_YUV444P
+  else: AV_PIX_FMT_NONE
+
 func isRgb*(pix_fmt: AVPixelFormat): bool =
   ## True for RGB pixel formats (rgb24, bgr0, gbrp, ...) as opposed to YUV and gray.
   let d = av_pix_fmt_desc_get(pix_fmt)

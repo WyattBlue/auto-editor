@@ -190,14 +190,6 @@ proc encoderSupports*(encoder: ptr AVCodec, format: AVPixelFormat): bool =
     inc i
   false
 
-func limitedTwin*(format: AVPixelFormat): AVPixelFormat =
-  ## The format with a full-range one's planes, which leaves the range to
-  ## `color_range`, or none for any other format.
-  if format == AV_PIX_FMT_YUVJ420P: AV_PIX_FMT_YUV420P
-  elif format == AV_PIX_FMT_YUVJ422P: AV_PIX_FMT_YUV422P
-  elif format == AV_PIX_FMT_YUVJ444P: AV_PIX_FMT_YUV444P
-  else: AV_PIX_FMT_NONE
-
 proc encodeFormat*(encoder: ptr AVCodec, format: AVPixelFormat): AVPixelFormat =
   ## The format `encoder` takes a source's `format` frames in without
   ## converting them, or none. Hardware encoders don't list the full-range

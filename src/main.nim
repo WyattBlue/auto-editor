@@ -485,7 +485,8 @@ const mainArgumentOptions = {
   coExport, coTimebase, coFrameRate, coSampleRate, coResolution,
   coBackground,
   coYtDlpLocation, coOutputFormat, coYtDlpExtras, coProgress, coVcodec,
-  coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coScale, coFont, coAcodec,
+  coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coColorRange,
+  coScale, coFont, coAcodec,
   coLayout, coAudioBitrate, coAudioNormalize, coKey, coWhen,
 }
 
@@ -657,6 +658,12 @@ judge making cuts.
       video.preset = key
     of coPixFmt:
       video.pixFmt = key
+    of coColorRange:
+      # FFmpeg's names for the two.
+      case key.toLowerAscii
+      of "tv", "limited", "mpeg": video.colorRange = crLimited
+      of "pc", "full", "jpeg": video.colorRange = crFull
+      else: error &"{expectingKey} must be tv or pc, not '{key}'"
     of coAcodec:
       audio.codec = codecAlias(key)
     of coLayout:
