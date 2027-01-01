@@ -1,4 +1,4 @@
-import std/[atomics, math, os, strformat, strutils, times, typedthreads]
+import std/[atomics, locks, math, os, strformat, strutils, times, typedthreads]
 when not defined(windows):
   import std/posix
   var SIGWINCH {.importc, header: "<signal.h>".}: cint
@@ -46,7 +46,12 @@ type
     total: Atomic[float]
     shouldStop: Atomic[bool]
     paused: Atomic[bool] # set by end() to halt writes
+    ampm: Atomic[bool]
     sleeping: Atomic[bool] # set by worker to acknowledge it isn't writing
+    # A paused worker waits here rather than sleeping, so that stopping it
+    # doesn't have to wait out a sleep: that was up to 8 ms of every run.
+    lock: Lock
+    wake: Cond
     title: string
     lenTitle: int
     begin: float
@@ -64,6 +69,7 @@ type
     progressThread: Thread[ThreadData]
     threadData: ThreadData
     hide: bool
+    askedClock: bool
 
 proc createBarString(config: BarConfig, progress: float, width: int): string =
   let filled = progress * width.float
@@ -100,7 +106,7 @@ proc formatProgressOutput(config: BarConfig, title: string, lenTitle, columns: i
 proc progressWorker(data: ThreadData) {.thread.} =
   ## Background thread worker that handles progress bar updates with full format
   var lastProgress: float = -1
-  let config = data.config[] # Dereference once and cache
+  var config = data.config[] # Dereference once and cache
   const sleepRate = 8 # ~120 FPS update rate
   var columns = terminalWidth()
   when defined(windows):
@@ -110,7 +116,9 @@ proc progressWorker(data: ThreadData) {.thread.} =
   while not data.shouldStop.load():
     if data.paused.load():
       data.sleeping.store(true)
-      sleep(sleepRate)
+      withLock data.lock:
+        while data.paused.load() and not data.shouldStop.load():
+          data.wake.wait(data.lock)
     else:
       data.sleeping.store(false)
 
@@ -133,6 +141,7 @@ proc progressWorker(data: ThreadData) {.thread.} =
         let progress = if total == 0: 0.0 else: min(1.0, max(0.0, currentProgress / total))
         let rate = if progress == 0: 0.0 else: (epochTime() - data.begin) / progress
 
+        config.ampm = data.ampm.load()
         let output = formatProgressOutput(config, data.title, data.lenTitle, columns,
             progress, rate, data.begin, currentProgress, total)
         when defined(emscripten):
@@ -178,24 +187,18 @@ proc initBar*(barType: BarType): Bar =
 
   let partWidth = chars.len - 1
 
-  var ampm = true
-  when defined(macosx):
-    if barType in {modern, classic, ascii}:
-      try:
-        let (dateFormat, _) = execCmdEx("defaults read com.apple.menuextra.clock Show24Hour")
-        ampm = dateFormat == "0\n"
-      except OSError, IOError:
-        discard
-
   let config = BarConfig(icon: icon, chars: chars, brackets: brackets,
-    machine: machine, partWidth: partWidth, ampm: ampm)
+    machine: machine, partWidth: partWidth, ampm: true)
   result = Bar(hide: hide, config: config, cancel: cancelFlag)
   if not hide:
     when not defined(windows):
       termResized.store(false)
       signal(SIGWINCH, sigwinchHandler)
     result.threadData = ThreadData(config: addr result.config)
+    initLock result.threadData.lock
+    initCond result.threadData.wake
     result.threadData.shouldStop.store(false)
+    result.threadData.ampm.store(true)
     # start() unpauses; prevents writes before the first bar.
     result.threadData.paused.store(true)
     createThread(result.progressThread, progressWorker, result.threadData)
@@ -236,13 +239,26 @@ proc start*(bar: Bar, total: float, title: string) =
       stderr.write("\x1b[?25l") # hide cursor to prevent visible jumps while drawing
       stderr.flushFile()
 
+    when defined(macosx):
+      # Asking takes a process, about 7 ms, so a run that draws no bar, as an
+      # export is, doesn't ask.
+      if not bar.askedClock and not bar.config.machine:
+        bar.askedClock = true
+        try:
+          let (dateFormat, _) = execCmdEx("defaults read com.apple.menuextra.clock Show24Hour")
+          bar.threadData.ampm.store(dateFormat == "0\n")
+        except OSError, IOError:
+          discard
+
     bar.threadData.title = title
     bar.threadData.lenTitle = displayLen(title)
     bar.threadData.total.store(total)
     bar.threadData.progress.store(0.0)
     bar.threadData.begin = epochTime()
     bar.threadData.sleeping.store(false)
-    bar.threadData.paused.store(false)
+    withLock bar.threadData.lock:
+      bar.threadData.paused.store(false)
+      bar.threadData.wake.signal()
 
 proc `end`*(bar: Bar) =
   if not bar.hide:
@@ -261,8 +277,12 @@ proc destroy*(bar: Bar) =
   ## Stop the drawing thread; it reads `bar`, so this must come before `bar`
   ## is freed. Calling it again does nothing.
   if bar.threadData == nil: return
-  bar.threadData.shouldStop.store(true)
+  withLock bar.threadData.lock:
+    bar.threadData.shouldStop.store(true)
+    bar.threadData.wake.signal()
   joinThread(bar.progressThread)
+  deinitCond bar.threadData.wake
+  deinitLock bar.threadData.lock
   bar.threadData = nil
   when defined(windows):
     if not bar.hide:
