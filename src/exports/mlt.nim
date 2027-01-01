@@ -5,7 +5,7 @@ import ../util/xml
 
 # Helpers shared by the MLT-based exporters (Shotcut, Kdenlive).
 
-proc addProp*(parent: XmlNode, name, value: string) =
+proc addProp*(parent: XmlNode, name, value: sink string) =
   let prop = newElement("property")
   prop.attrs = {"name": name}.toXmlAttributes()
   prop.add(newText(value))

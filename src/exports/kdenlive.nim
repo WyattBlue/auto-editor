@@ -48,7 +48,7 @@ func warpedProducerId(k: Kdenlive, w, channel: int): string =
 
 proc tcf(k: Kdenlive, f: int64): string {.inline.} = toTimecode(f.float / k.tb.float, standard)
 
-proc element(tag: string, attrs: openArray[(string, string)]): XmlNode =
+proc element(tag: sink string, attrs: openArray[(string, string)]): XmlNode =
   result = newElement(tag)
   result.attrs = attrs.toXmlAttributes()
 

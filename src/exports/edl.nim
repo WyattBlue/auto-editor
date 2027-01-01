@@ -110,7 +110,7 @@ proc trackEvents(tl: v3, track: TrackExport, reels: Table[ptr string, string],
 
   for j, clip in track.clips:
     if clip.src != nil:
-      let reel = reels[clip.src]
+      let reel {.cursor.} = reels[clip.src]
       let speed = initSpeedMap(tl.effects[clip.effects]).mean
       let name = extractFilename(clip.src[])
       let clipEnd = clip.start + clip.dur

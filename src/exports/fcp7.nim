@@ -36,7 +36,7 @@ func setTbNtsc(tb: AVRational): (int64, string) =
   return (int64(tb.num div tb.den), "FALSE")
 
 
-func elem(tag, text: string): XmlNode =
+func elem(tag, text: sink string): XmlNode =
   let e = newElement(tag)
   e.add newText(text)
   return e
@@ -247,7 +247,7 @@ type FileDefs = object
 
 proc makeFiledef(files: var FileDefs, clipitem: XmlNode, mi: MediaInfo,
     tl: v3, timebase: int64, ntsc: string) =
-  let pathurl = files.urls[mi]
+  let pathurl {.cursor.} = files.urls[mi]
   let filedef = <>file(id = files.ids[mi])
   if pathurl notin files.written:
     # Premiere holds a still for the length given; blank, it ignores the

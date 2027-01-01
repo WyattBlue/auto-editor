@@ -203,7 +203,7 @@ proc addMarkers(asset: XmlNode, tl: v3, clip: Clip, startPoint, lo, hi: int64) =
         "value": m.name,
       }
       if m.note != "": attrs.add ("note", m.note)
-      marker.attrs = attrs.toXmlAttributes
+      marker.attrs = attrs
       asset.add marker
 
 proc makeClip(spine: XmlNode, tl: v3, sources: seq[MediaInfo],

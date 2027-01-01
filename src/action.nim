@@ -1423,7 +1423,7 @@ func parseActionSpec*(val: string): ActionSpec {.raises: [ActionParseError].} =
   if name == "confetti":
     var numsSeen = 0
     for idx in 1 ..< parts.len:
-      let p = parts[idx]
+      let p {.cursor.} = parts[idx]
       if confettiSchemeNames.find(p) >= 0:
         if result.args[2].isSome:
           raise newException(ActionParseError, "confetti: scheme given twice")
@@ -1480,7 +1480,7 @@ func parseActionSpec*(val: string): ActionSpec {.raises: [ActionParseError].} =
       # Symmetric: up to two bare pixel counts (h, v) plus an optional edge token.
       var nums: seq[int]
       for idx in 1 ..< parts.len:
-        let p = parts[idx]
+        let p {.cursor.} = parts[idx]
         if p == "smear" or p == "wrap":
           result.args[2] = strV(akChoice, toEdge(p))
         else:
@@ -1502,7 +1502,7 @@ func parseActionSpec*(val: string): ActionSpec {.raises: [ActionParseError].} =
       for i in ix("aberration", "rh") .. ix("aberration", "bv"):
         result.args[i] = intV(0)
       for idx in 1 ..< parts.len:
-        let p = parts[idx]
+        let p {.cursor.} = parts[idx]
         let eq = p.find('=')
         if eq < 0:
           raise newException(ActionParseError, &"aberration: expected key=value, got {p}")

@@ -35,10 +35,11 @@ func newVerbatimText*(text: sink string): XmlNode {.inline.} =
   XmlNode(kind: xnVerbatimText, str: text)
 
 func newXmlTree*(tag: sink string, children: openArray[XmlNode],
-    attrs: XmlAttributes = @[]): XmlNode {.inline.} =
+    attrs: sink XmlAttributes = @[]): XmlNode {.inline.} =
   XmlNode(str: tag, attrs: attrs, children: @children)
 
-func toXmlAttributes*(pairs: varargs[(string, string)]): XmlAttributes {.inline.} =
+template toXmlAttributes*(pairs: untyped): XmlAttributes =
+  # A template, so a literal's values are moved into the seq, not copied.
   @pairs
 
 func add*(parent, child: XmlNode) {.inline.} =
