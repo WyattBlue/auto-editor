@@ -228,8 +228,8 @@ proc edlWrite*(name, output: string, tl: v3) =
   # that has begun by then. Locators take Avid's colors and have no length.
   for m in tl.markers:
     var at = -1
-    for i, ev in events:
-      if ev.order[0] > m.start: break
+    for i in 0 ..< events.len:
+      if events[i].order[0] > m.start: break
       at = i
     if at < 0:
       if events.len == 0: break
@@ -243,7 +243,8 @@ proc edlWrite*(name, output: string, tl: v3) =
 
   var text = "TITLE: " & name & "\n"
   text.add (if drop: "FCM: DROP FRAME\n" else: "FCM: NON-DROP FRAME\n")
-  for i, ev in events:
+  for i in 0 ..< events.len:
+    let ev {.cursor.} = events[i]
     text.add "\n"
     let num = align($(i + 1), 3, '0')
     let chan = channelCode(ev.channels)

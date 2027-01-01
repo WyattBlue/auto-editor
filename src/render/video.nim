@@ -1535,7 +1535,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     var kept = 0
     for i in 0 ..< fxGraphs.len:
       if fxGraphs[i].usedAt >= frameNo - 1:
-        fxGraphs[kept] = fxGraphs[i]
+        if kept != i: fxGraphs[kept] = move(fxGraphs[i])
         inc kept
       else:
         fxGraphs[i].graph.cleanup()
@@ -1546,7 +1546,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     var kept = 0
     for i in 0 ..< mattes.len:
       if mattes[i].usedAt >= frameNo - 1:
-        mattes[kept] = mattes[i]
+        if kept != i: mattes[kept] = move(mattes[i])
         inc kept
       else:
         av_frame_free(addr mattes[i].matte)

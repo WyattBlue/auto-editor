@@ -407,9 +407,9 @@ proc audio*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   ## `fresh` says nothing has read `container` since it was opened.
   let cacheArgs = $stream & ":" & $channel
   if not noCache:
-    let cacheData = readCache[Unorm16](path, tb, "audio", cacheArgs)
+    var cacheData = readCache[Unorm16](path, tb, "audio", cacheArgs)
     if cacheData.isSome:
-      return cacheData.get()
+      return move(cacheData.get())
 
   if stream < 0 or stream >= container.audio.len:
     error &"audio: audio stream '{stream}' does not exist."

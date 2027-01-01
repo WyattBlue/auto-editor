@@ -142,7 +142,7 @@ proc spectraFor(path: string, sr: cint, channels: int): Spectra =
   for o in 0 ..< channels:
     result.h[o] = newSeq[seq[AVComplexFloat]](channels)
     for i in 0 ..< channels:
-      let t = m.taps[o][i]
+      let t {.cursor.} = m.taps[o][i]
       if t.len == 0: continue
       for k in 0 ..< n: buf[k] = (if k < t.len: t[k] else: 0'f32)
       result.h[o][i] = newSeq[AVComplexFloat](n div 2 + 1)

@@ -123,9 +123,9 @@ proc blackdetect*(bar: Bar, container: InputContainer, path: string, tb: AVRatio
   ## `fresh` says nothing has read `container` since it was opened.
   let cacheArgs = &"{stream},{pixelBlack}"
   if not noCache:
-    let cacheData = readCache[Unorm16](path, tb, "blackdetect", cacheArgs)
+    var cacheData = readCache[Unorm16](path, tb, "blackdetect", cacheArgs)
     if cacheData.isSome:
-      return cacheData.get()
+      return move(cacheData.get())
 
   if stream < 0 or stream >= container.video.len:
     error &"blackdetect: video stream '{stream}' does not exist."

@@ -561,7 +561,8 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
       linkIds[key] = linkIds.len + 1
     linkIds[key]
 
-  for vIdx, track in tl.v:
+  for vIdx in 0 ..< tl.v.len:
+    let track {.cursor.} = tl.v[vIdx]
     let clipArr = newJArray()
     let transitions = (if vIdx < tl.vt.len: tl.vt[vIdx] else: @[])
     let transitionLinks = transitionPlan(track, transitions)
@@ -601,7 +602,8 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
         "kind": "Video"
       }
 
-  for i, track in tl.a:
+  for i in 0 ..< tl.a.len:
+    let track {.cursor.} = tl.a[i]
     let clipArr = newJArray()
     let transitions = (if i < tl.at.len: tl.at[i] else: @[])
     let transitionLinks = transitionPlan(track, transitions)

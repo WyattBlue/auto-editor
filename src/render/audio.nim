@@ -1161,7 +1161,7 @@ proc makeAudioFrames*(fmt: AVSampleFormat, timeline: ptr v3, frameSize: int, lay
           for k in 0 ..< cf * targetChannels:
             cp[k] = clamp16(ap[k])
           off += cf
-          yield chunk
+          yield move(chunk)
         bufStart += emitFrames
         # Dropping sent samples moves all the unsent ones, which under a long
         # clip is the rest of it, so do it only once half of `acc` is spent.

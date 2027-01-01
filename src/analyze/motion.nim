@@ -490,9 +490,9 @@ proc motion*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   ## `fresh` says nothing has read `container` since it was opened.
   let cacheArgs = &"{stream},{width},{blur},{rect}"
   if not noCache:
-    let cacheData = readCache[Unorm16](path, tb, "motion", cacheArgs)
+    var cacheData = readCache[Unorm16](path, tb, "motion", cacheArgs)
     if cacheData.isSome:
-      return cacheData.get()
+      return move(cacheData.get())
 
   if stream < 0 or stream >= container.video.len:
     error &"motion: video stream '{stream}' does not exist."

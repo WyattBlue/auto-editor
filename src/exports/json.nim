@@ -144,7 +144,7 @@ proc exportJsonTl*(tlV3: v3, `export`: ExportKind, output: string) =
     elif tlV3.hasBaseAudio and tlV3.a[0][0].src != nil:
       source = tlV3.a[0][0].src[]
 
-    let clips2 = tlV3.clips2
+    let clips2 {.cursor.} = tlV3.clips2
     let tb = tlV3.tb
     if `export` == exV2:
       tlJson = %v2(source: source, tb: tb, clips: clips2, effects: tlV3.effects)
