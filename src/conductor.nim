@@ -38,6 +38,9 @@ func prefixEquals(s, expected: string, stop: int): bool {.raises: [].} =
   true
 
 proc parseExportString*(exportStr: string): ExportSpec {.raises: [AutoEditorError].} =
+  # Without this, `result` starts zeroed and the name's default is lost.
+  result = ExportSpec()
+
   let colonPos = exportStr.find(':')
   let kindEnd = if colonPos == -1: exportStr.len else: colonPos
   result.kind =
