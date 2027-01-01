@@ -113,6 +113,7 @@ type
     saLanczos = "lanczos"
     saSpline = "spline"
   ColorRange* = enum
+    ## Named as FFmpeg names it, and numbered as its AVColorRange.
     crSource = "source" ## as the first video has it
     crLimited = "tv"
     crFull = "pc"

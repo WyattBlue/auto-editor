@@ -101,6 +101,7 @@ const AV_PIX_FMT_YUVJ420P* = AVPixelFormat(12)
 const AV_PIX_FMT_YUVJ422P* = AVPixelFormat(13)
 const AV_PIX_FMT_YUVJ444P* = AVPixelFormat(14)
 const AV_PIX_FMT_RGB8* = AVPixelFormat(20)
+const AV_PIX_FMT_NV12* = AVPixelFormat(23)
 const AV_PIX_FMT_RGBA* = AVPixelFormat(26)
 const AV_PIX_FMT_GRAY8* = AVPixelFormat(8)
 
@@ -806,11 +807,8 @@ proc avcodec_descriptor_get*(id: AVCodecID): ptr AVCodecDescriptor {.importc,
     header: "<libavcodec/avcodec.h>".}
 proc avcodec_parameters_from_context*(par: ptr AVCodecParameters,
     codec: ptr AVCodecContext): cint {.importc, header: "<libavcodec/avcodec.h>".}
-proc avcodec_find_best_pix_fmt_of_list*(pix_fmts: ptr UncheckedArray[AVPixelFormat],
-    src_pix_fmt: AVPixelFormat, has_alpha: cint,
-    loss_ptr: ptr cint): AVPixelFormat {.importc, header: "<libavcodec/avcodec.h>".}
-proc avcodec_parameters_copy*(dst: ptr AVCodecParameters,
-    src: ptr AVCodecParameters): cint {.importc, header: "<libavcodec/avcodec.h>".}
+proc avcodec_parameters_copy*(dst, src: ptr AVCodecParameters): cint {.importc,
+    header: "<libavcodec/avcodec.h>".}
 proc avio_open*(s: ptr pointer, filename: cstring, flags: cint): cint {.importc,
     header: "<libavformat/avio.h>".}
 proc avio_closep*(s: ptr pointer): cint {.importc, header: "<libavformat/avio.h>".}

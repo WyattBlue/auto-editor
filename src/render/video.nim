@@ -4,7 +4,7 @@ from std/algorithm import sort, upperBound
 import ../[action, av, ffmpeg, graph, log, timeline]
 import ../lib/[dnorm16, outclock]
 import ../util/[color, rational, speedmap]
-import ./[burnsubs, transition]
+import ./[burnsubs, encodefmt, transition]
 
 func mod360(deg: float32): float32 {.inline.} =
   # Like `floorMod(deg, 360)`, but compiles to fdiv/floor/fma instead of a
@@ -1366,59 +1366,11 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           debug &"Source {src[]}: no index entries, using estimated " &
             &"interval: {kf.avgInterval} frames"
 
-      if src == firstSrc and not st.isStill and
-          encoderCtx.pix_fmt != AV_PIX_FMT_NONE:
+      if src == firstSrc and not st.isStill and encoderCtx.pix_fmt != AV_PIX_FMT_NONE:
         pix_fmt = AVPixelFormat(cn.video[0].codecpar.format)
 
-  let userFmt = video.pixFmt != AV_PIX_FMT_NONE
-  if userFmt:
-    pix_fmt = video.pixFmt
-
-  let pixFmts = codec.supportedPixFmts
-  var colorRange = video.colorRange
-  let twin = pix_fmt.limitedTwin
-  if twin != AV_PIX_FMT_NONE and userFmt:
-    warning &"j pix_fmts are deprecated. Set: -pix_fmt {twin} -color_range pc instead."
-  # A full-range format, asked for or the source's, can't hold another
-  # range: the plain format takes either, by its tag.
-  if twin != AV_PIX_FMT_NONE and (userFmt or colorRange != crSource):
-    if colorRange == crSource:
-      colorRange = crFull
-    if pixFmts.holds(twin):
-      pix_fmt = twin
-    elif userFmt:
-      # Named, it's kept; one the encoder lacks is refused below.
-      if colorRange == crLimited and pixFmts.holds(pix_fmt):
-        error &"Encoder {codec.name} only takes {$pix_fmt} in full range"
-    elif colorRange == crLimited or not pixFmts.holds(pix_fmt):
-      # The source's: the nearest format the encoder has is picked below.
-      pix_fmt = twin
-  # What every frame is converted to, or 0 to leave each as it comes.
-  let outRange = (case colorRange
-    of crSource: 0.cint
-    of crLimited: 1.cint
-    of crFull: 2.cint)
-
-  var needValidFmt = true
-  if pixFmts != nil:
-    var i = 0
-    while pixFmts[i].cint != -1:
-      if pix_fmt == pixFmts[i]:
-        needValidFmt = false
-        break
-      i += 1
-
-  if needValidFmt:
-    # A format the user asked for by name must not be silently swapped.
-    if userFmt and pixFmts != nil:
-      error &"Encoder {codec.name} does not support pixel format: {$video.pixFmt}"
-    if pixFmts != nil:
-      let best = avcodec_find_best_pix_fmt_of_list(pixFmts, pix_fmt, 0, nil)
-      pix_fmt = if best != AV_PIX_FMT_NONE: best else: AV_PIX_FMT_YUV420P
-    else:
-      pix_fmt = AV_PIX_FMT_YUV420P
-  if colorRange == crLimited and pix_fmt.limitedTwin != AV_PIX_FMT_NONE:
-    error &"Encoder {codec.name} only takes full-range video"
+  let (encodeFmt, outRange) = chooseEncodeFormat(codec, pix_fmt, video)
+  pix_fmt = encodeFmt
 
   if video.profile != "":
     encoderCtx.setProfileOrErr(video.profile)
