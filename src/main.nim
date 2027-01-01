@@ -153,6 +153,28 @@ proc parseNum(val, opt: string): float64 =
   else:
     error &"{opt} has unknown unit: {unit}"
 
+proc parseScale(val, opt: string): seq[Scale] =
+  ## `FACTOR[:ALGO][,FACTOR[:ALGO]...]`, each step scaling the one before it.
+  for step in val.split(","):
+    let parts = step.strip().split(":")
+    if parts.len > 2:
+      error &"'{step}': {opt} takes FACTOR[:ALGO]"
+    let factor = parseNum(parts[0].strip(), opt)
+    if not (factor > 0):
+      error &"{opt} must be greater than 0"
+    var algo = saBicubic
+    if parts.len == 2:
+      let name = parts[1].strip().toLowerAscii()
+      var known = false
+      for a in ScaleAlgo:
+        if $a == name:
+          (algo, known) = (a, true)
+      if not known:
+        let names = mapIt(ScaleAlgo, $it)
+        error &"{opt}: unknown scaling algorithm '{parts[1]}'" &
+          didYouMean(name, names) & "\nAlgorithms: " & names.join(", ")
+    result.add Scale(factor: factor, algo: algo)
+
 proc parseResolution(val, opt: string): (int32, int32) =
   let vals = val.strip().split(",")
   if len(vals) != 2:
@@ -597,10 +619,7 @@ judge making cuts.
     of coYtDlpExtras:
       args.ytDlpExtras = key
     of coScale:
-      video.scale = parseNum(key, expectingKey)
-      if not (video.scale > 0):
-        error &"{expectingKey} must be greater than 0"
-      video.scaleSet = true
+      video.scales = parseScale(key, expectingKey)
     of coFont:
       fallbackFont = key
     of coResolution:

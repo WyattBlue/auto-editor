@@ -225,7 +225,7 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, args: mainArgs,
     debug "Skipping " & codecId.codecLabel & " partial-lossless rendering: " & reason
     return
 
-  if video.scale != 1.0: skip "the output is scaled"
+  if video.scaleFactor != 1.0: skip "the output is scaled"
   # Copied packets are placed a timeline frame apart.
   if video.vfr or (video.frameRate.isValid and video.frameRate != tl.tb):
     skip "the video's frame rate isn't the timeline's"

@@ -101,24 +101,42 @@ type PlacedTransition* = object
   kind*: TransitionKind
   easeIn*, easeOut*: float32 = defaultEase
 
-type VideoSettings* = object
-  codec*: string = "auto"
-  profile*: string = ""
-  preset*: string = ""
-  pixFmt*: string = ""
-  scale*: float = 1.0
-  frameRate*: AVRational = AVRational(num: 0, den: 0)
-  bitrate*: int64 = -1
-  gop*: int = -1
-  crf*: int8 = -1
-  scaleSet*: bool = false
-  vfr*: bool = false
+type
+  ScaleAlgo* = enum
+    saBicubic = "bicubic"
+    saNeighbor = "neighbor"
+    saBilinear = "bilinear"
+    saBicublin = "bicublin"
+    saArea = "area"
+    saGauss = "gauss"
+    saSinc = "sinc"
+    saLanczos = "lanczos"
+    saSpline = "spline"
+  Scale* = object
+    factor*: float64
+    algo*: ScaleAlgo
+  VideoSettings* = object
+    codec*: string = "auto"
+    profile*: string = ""
+    preset*: string = ""
+    pixFmt*: string = ""
+    scales*: seq[Scale]
+    frameRate*: AVRational = AVRational(num: 0, den: 0)
+    bitrate*: int64 = -1
+    gop*: int = -1
+    crf*: int8 = -1
+    vfr*: bool = false
+  AudioSettings* = object
+    codec*: string = "auto"
+    layout*: string = ""
+    bitrate*: int64 = -1
+    normalize*: Norm = Norm(kind: nkNull)
 
-type AudioSettings* = object
-  codec*: string = "auto"
-  layout*: string = ""
-  bitrate*: int64 = -1
-  normalize*: Norm = Norm(kind: nkNull)
+func scaleFactor*(video: VideoSettings): float64 =
+  ## What the steps of `scales` come to, 1.0 with none.
+  result = 1.0
+  for s in video.scales:
+    result *= s.factor
 
 type VideoHook* = proc (frame: ptr AVFrame, data: pointer): ptr AVFrame {.nimcall, gcsafe.}
 

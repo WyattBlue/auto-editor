@@ -145,18 +145,20 @@ proc makeMedia*(args: mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
   let includeSubtitle = not args.sn and rules.defaultSub != ID_NONE
   let renderVideo = includeVideo and renderTl.hasBaseVideo
   if renderVideo:
+    # Of the caller's settings: a shrink below leaves a scale of its own.
+    let scaleAsked = inputVideo.scales.len > 0
     template limitTo(limit: SizeLimit, what, source: string) =
-      let (width, height) = scaledVideoResolution(renderTl.res, video.scale)
+      let (width, height) = scaledVideoResolution(renderTl.res, video.scaleFactor)
       if not fits(width, height, limit):
         # Without a key, shrink to fit, unless the size was asked for exactly.
-        if licenseKeyProvided(args) or (video.scaleSet and args.resolutionSet):
+        if licenseKeyProvided(args) or (scaleAsked and args.resolutionSet):
           requireLicense(args, "render " & what & " above " & $limit, source)
         else:
-          video.scale = min(video.scale,
-            fitScale(renderTl.res[0], renderTl.res[1], limit))
-          let (w, h) = scaledVideoResolution(renderTl.res, video.scale)
+          let fit = fitScale(renderTl.res[0], renderTl.res[1], limit)
+          video.scales = @[Scale(factor: fit)]
+          let (w, h) = scaledVideoResolution(renderTl.res, fit)
           warning "Rendering " & what & " without a license is limited to " &
-            $limit & "; using --scale " & formatFloat(video.scale, ffDefault, 4) &
+            $limit & "; using --scale " & formatFloat(fit, ffDefault, 4) &
             " (" & $w & "x" & $h & ")."
 
     if renderTl.numberOfSrc > 1:

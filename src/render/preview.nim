@@ -107,7 +107,7 @@ proc openPreview*(args: sink mainArgs, startSeconds, scale: float64,
   ## reused, and stay open in it after `close`.
   let r = PreviewRender(args: args, session: session)
   # ffv1 never encodes; it only settles the pixel format.
-  let video = VideoSettings(codec: "ffv1", scale: scale)
+  let video = VideoSettings(codec: "ffv1", scales: @[Scale(factor: scale)])
   let audio = AudioSettings(layout: "stereo")
   let built =
     if session != nil:

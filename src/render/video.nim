@@ -1181,13 +1181,14 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         (vstream.codecpar.codec_id in imageCodecs and
         (demuxer == "image2" or demuxer.endsWith("_pipe")))
 
-  let (targetWidth, targetHeight) = scaledVideoResolution(tl.res, video.scale)
+  let scale = video.scaleFactor
+  let (targetWidth, targetHeight) = scaledVideoResolution(tl.res, scale)
   # FFmpeg's bound on a frame, whose planes it sizes in an int. Past it an
   # encoder only says its arguments are invalid.
   if (targetWidth.int64 + 128) * (targetHeight.int64 + 128) >= high(int32) div 8:
-    if video.scale == 1.0:
+    if scale == 1.0:
       error &"A {targetWidth}x{targetHeight} video is larger than a frame can be"
-    error &"A scale of {video.scale} makes a {tl.res[0]}x{tl.res[1]} video " &
+    error &"A scale of {scale} makes a {tl.res[0]}x{tl.res[1]} video " &
       "larger than a frame can be"
   # Configured effect graphs, static source rotations included, one per key.
   # A frame can run several (a chain like `blur,brightness`, or an effect on
@@ -1204,7 +1205,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   # math runs once, not every frame, however many layers are masked. Freed
   # like the graphs, once a whole frame passes without it.
   var mattes: seq[tuple[key: MatteKey, matte: ptr AVFrame, usedAt: int64]] = @[]
-  let needsScaling = video.scale != 1.0
+  let needsScaling = scale != 1.0
 
   if encode: debug &"Creating video stream with codec: {video.codec}"
   let wanted = initCodec(video.codec)
@@ -1428,14 +1429,27 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       &"pix_fmt={$AVPixelFormat(frame.format)}:time_base={graphTb}:pixel_aspect=1/1"
 
   # Scaling has stable input/output geometry, so keep one libswscale
-  # context instead of sending every frame through a filter graph.
-  var scaleCtx: ptr SwsContext = nil
+  # context per step instead of sending every frame through a filter graph.
+  var scaleSteps: seq[tuple[w, h: int32, ctx: ptr SwsContext]] = @[]
   var padCtx: ptr SwsContext = nil # scaleWithPad's
   if needsScaling:
-    scaleCtx = sws_alloc_context()
-    if scaleCtx == nil:
-      error "Failed to allocate proxy scale sws context"
-    scaleCtx.setOpt("threads", 0)
+    var soFar = 1.0
+    for i, step in video.scales:
+      soFar *= step.factor
+      # Sized from the source, so rounding doesn't build up over the steps.
+      let (w, h) =
+        if i == video.scales.high: (targetWidth, targetHeight)
+        else: scaledVideoResolution(tl.res, soFar)
+      if (w.int64 + 128) * (h.int64 + 128) >= high(int32) div 8:
+        error &"A scale of {soFar} makes a {tl.res[0]}x{tl.res[1]} video " &
+          "larger than a frame can be"
+      let ctx = sws_alloc_context()
+      if ctx == nil:
+        error "Failed to allocate proxy scale sws context"
+      ctx.setOpt("threads", 0)
+      # A ScaleAlgo is named as swscale's flag for it is.
+      ctx.setOpt("sws_flags", $step.algo)
+      scaleSteps.add (w, h, ctx)
 
   # One sws context for the per-frame pixel format conversion. It is kept
   # even when the stream's format matches the output: a decoder may still
@@ -2472,10 +2486,14 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     result = fxGraph.pull()
 
   proc scaleProxyFrame(f: ptr AVFrame): ptr AVFrame =
-    if scaleCtx == nil or f == nil or
-        (f.width == targetWidth and f.height == targetHeight):
+    if f == nil or (f.width == targetWidth and f.height == targetHeight):
       return f
-    f.reformat(AVPixelFormat(f.format), targetWidth, targetHeight, scaleCtx)
+    result = f
+    for step in scaleSteps:
+      let next = result.reformat(AVPixelFormat(result.format), step.w, step.h, step.ctx)
+      if next != result and result != f:
+        av_frame_free(addr result)
+      result = next
 
   proc finalizeFrame(f: ptr AVFrame; index, pts, dur: int64): ptr AVFrame =
     ## `f` as the encoder takes it, shown at `pts` for `dur` of the video's
@@ -2591,7 +2609,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
       for e in mattes.mitems:
         av_frame_free(addr e.matte)
       mattes.setLen(0)
-      sws_free_context(addr scaleCtx)
+      for step in scaleSteps.mitems:
+        sws_free_context(addr step.ctx)
       sws_free_context(addr padCtx)
       sws_free_context(addr reformatCtx)
       sws_free_context(addr zoomCtx)
