@@ -175,7 +175,7 @@ proc anchorCaptions(asset: XmlNode, tl: v3, orders: seq[CueOrder], clip: Clip,
         let text = newElement("text")
         let styled = newElement("text-style")
         styled.attrs = {"ref": "ts" & $styleId}.toXmlAttributes
-        styled.add newText(cue.text)
+        styled.addText cue.text
         text.add styled
         caption.add text
         let def = newElement("text-style-def")
@@ -360,8 +360,8 @@ proc fcp11WriteXml*(groupName, output: string, tl: v3, probes: Probes, resolve: 
     r2.add mediaRep
     resources.add r2
 
-  var clips: seq[Clip]
-  var transitions: seq[Transition]
+  var clips {.cursor.}: seq[Clip]
+  var transitions {.cursor.}: seq[Transition]
   if tl.hasBaseVideo:
     clips = tl.v[0]
     if tl.vt.len > 0: transitions = tl.vt[0]

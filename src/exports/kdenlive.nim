@@ -263,12 +263,12 @@ proc placeClips(k: var Kdenlive, tl: v3, c: int, base, clips: seq[Clip],
   ## transition in the track's tractor composites the overlap. Start/end-aligned
   ## dissolves become fade filters on the entry.
   let isAudio = c < k.aChannels
-  var chTransitions: seq[Transition]
+  var given {.cursor.}: seq[Transition]
   if isAudio:
-    if tl.at.len > 0: chTransitions = tl.at[0]
+    if tl.at.len > 0: given = tl.at[0]
   else:
-    if tl.vt.len > 0: chTransitions = tl.vt[0]
-  chTransitions = sourcedTransitions(base, chTransitions)
+    if tl.vt.len > 0: given = tl.vt[0]
+  let chTransitions = sourcedTransitions(base, given)
   let chPlan = transitionPlan(clips, chTransitions)
   var parity = 0
   var cursors: array[2, int64]
@@ -431,7 +431,9 @@ proc kdenliveWrite*(output: string, tl: v3, probes: Probes) =
   k.addBlackProducer()
 
   # A clip without a source file is left as a blank, so the background shows.
-  let base = if tl.v.len > 0: tl.v[0] elif tl.a.len > 0: tl.a[0] else: @[]
+  var base {.cursor.}: seq[Clip]
+  if tl.v.len > 0: base = tl.v[0]
+  elif tl.a.len > 0: base = tl.a[0]
   let clips = base.filterIt(it.src != nil)
 
   for clip in clips:

@@ -443,7 +443,9 @@ proc rawGetTok(L: var XmlLexer) =
     else:
       L.parseTag()
   of ' ', '\t', '\c', '\L':
-    L.parseWhitespace()
+    # Only character data keeps its whitespace: `getTok` drops the rest, which
+    # is most of an indented file.
+    L.parseWhitespace(skip = L.state != stateCharData)
     L.kind = xmlWhitespace
   of '\0':
     L.kind = xmlEof

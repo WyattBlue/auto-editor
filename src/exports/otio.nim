@@ -596,7 +596,8 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
       # track with no source file; it exists only as a render canvas, so there is
       # nothing to reference here. Skip it (and any track left empty).
       if not track.anyIt(it.src != nil): continue
-      let transitions = (if vIdx < tl.vt.len: tl.vt[vIdx] else: @[])
+      var transitions {.cursor.}: seq[Transition]
+      if vIdx < tl.vt.len: transitions = tl.vt[vIdx]
       let transitionLinks = transitionPlan(track, transitions)
       videoTrackNum += 1
       w.beginObject()
@@ -635,7 +636,8 @@ proc otioWrite*(name, output: string, tl: v3, probes: Probes) =
 
     for i in 0 ..< tl.a.len:
       let track {.cursor.} = tl.a[i]
-      let transitions = (if i < tl.at.len: tl.at[i] else: @[])
+      var transitions {.cursor.}: seq[Transition]
+      if i < tl.at.len: transitions = tl.at[i]
       let transitionLinks = transitionPlan(track, transitions)
       w.beginObject()
       w.addFields %*{

@@ -278,11 +278,10 @@ proc readConnected(r: var Reader, parent: XmlNode, parentStart: int64) =
             if ok:
               r.lanes.mgetOrPut(lane, @[]).add placed
 
-func layered(clips: seq[Clip]): seq[seq[Clip]] =
+func layered(clips: sink seq[Clip]): seq[seq[Clip]] =
   ## `clips` as few layers as hold them without overlap, in start order.
-  var sorted = clips
-  sorted.sort(proc(a, b: Clip): int = cmp(a.start, b.start))
-  for clip in sorted:
+  clips.sort(proc(a, b: Clip): int = cmp(a.start, b.start))
+  for clip in clips:
     var placed = false
     for layer in result.mitems:
       if layer[^1].start + layer[^1].dur <= clip.start:
@@ -450,8 +449,10 @@ proc fcp11ReadXml*(path: string, interner: var StringInterner): v3 =
     of "mono": "mono"
     of "surround": "5.1"
     else: "stereo")
-  if video.len > 0: result.v.add video
-  if audio.len > 0: result.a.add audio
+  let hasVideo = video.len > 0
+  let hasAudio = audio.len > 0
+  if hasVideo: result.v.add move(video)
+  if hasAudio: result.a.add move(audio)
 
   var laneKeys: seq[int]
   for lane in r.lanes.keys: laneKeys.add lane
@@ -462,7 +463,8 @@ proc fcp11ReadXml*(path: string, interner: var StringInterner): v3 =
       var laneVideo: seq[Clip]
       for p in r.lanes[lane]:
         if p.video: laneVideo.add p.clip
-      for layer in layered(laneVideo): result.v.add layer
+      var layers = layered(laneVideo)
+      for layer in layers.mitems: result.v.add move(layer)
   # Every lane's audio mixes in; nearest the storyline first.
   for lane in laneKeys.sortedByIt(abs(it)):
     var laneAudio: seq[Clip]
@@ -470,29 +472,30 @@ proc fcp11ReadXml*(path: string, interner: var StringInterner): v3 =
       if p.audio: laneAudio.add p.clip
       # v3 has no layer under the base, so only its audio comes through.
       if lane < 0 and p.video: r.dropped.inc "below-storyline video clip"
-    for layer in layered(laneAudio): result.a.add layer
+    var layers = layered(laneAudio)
+    for layer in layers.mitems: result.a.add move(layer)
 
   if result.v.len == 0 and result.a.len == 0:
     error "No clips found in the FCPXML"
 
   for (_, track) in r.captions.mitems:
     track.cues.sort(proc(a, b: Caption): int = cmp(a.start, b.start))
-    result.c.add track
+    result.c.add move(track)
 
   if transitions.len > 0:
-    if video.len > 0:
-      result.vt = newSeq[seq[Transition]](result.v.len)
-      result.vt[0] = transitions
-    if audio.len > 0:
+    if hasAudio:
       # A storyline transition crossfades the audio.
       result.at = newSeq[seq[Transition]](result.a.len)
       result.at[0] = transitions
       for t in result.at[0].mitems: t.kind = tkDissolve
+    if hasVideo:
+      result.vt = newSeq[seq[Transition]](result.v.len)
+      result.vt[0] = move(transitions)
     result.validateTransitions()
 
   r.markers.sort(proc(a, b: Marker): int = cmp(a.start, b.start))
-  result.markers = r.markers
-  result.effects = r.effects
+  result.markers = move(r.markers)
+  result.effects = move(r.effects)
   result.templateFile = result.firstSource
   result.updateNumberOfSrc()
   while result.langs.len < result.v.len + result.a.len:

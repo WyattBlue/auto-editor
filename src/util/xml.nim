@@ -4,10 +4,10 @@
 ## what it holds. Output matches xmltree's `$` except that attributes keep
 ## insertion order.
 
-import std/tables
+import std/[strutils, tables]
 import std/macros except error
 import ../log
-import ../lib/[paths, xmllexer]
+import ../lib/[numparse, paths, xmllexer]
 
 type
   XmlAttributes* = seq[(string, string)]
@@ -21,7 +21,11 @@ type
   # possible cycle root, which costs more than parsing on large imports.
   XmlNode* {.acyclic.} = ref object
     kind*: XmlNodeKind
+    # An element's text up to its first child is kept in the element, which
+    # spares a leaf its text node and the seq to hold it.
+    hasLead: bool
     str: string # the element name, or a text node's text
+    lead: string
     attrs*: XmlAttributes
     children: seq[XmlNode]
 
@@ -45,6 +49,19 @@ template toXmlAttributes*(pairs: untyped): XmlAttributes =
 func add*(parent, child: XmlNode) {.inline.} =
   parent.children.add child
 
+func addText*(parent: XmlNode, text: sink string) =
+  ## Adjacent runs are joined, and "" still counts as text: it makes
+  ## `<a></a>` of what would be `<a />`.
+  if parent.children.len == 0:
+    if parent.hasLead: parent.lead.add text
+    else:
+      parent.lead = text
+      parent.hasLead = true
+  elif parent.children[^1].kind == xnText:
+    parent.children[^1].str.add text
+  else:
+    parent.children.add newText(text)
+
 func len*(n: XmlNode): int {.inline.} =
   ## The number of children.
   n.children.len
@@ -52,21 +69,52 @@ func len*(n: XmlNode): int {.inline.} =
 func tag*(n: XmlNode): lent string {.inline.} =
   n.str
 
-iterator items*(n: XmlNode): XmlNode =
-  for c in n.children:
-    yield c
+func isLeaf(n: XmlNode): bool {.inline.} =
+  ## Whether `n` is an element holding at most text.
+  n.kind == xnElement and n.children.len == 0
 
-func attr*(n: XmlNode, name: string): string =
+func trimmed(s: string): Slice[int] {.inline.} =
+  result = 0 .. s.high
+  while result.a <= result.b and s[result.a] in Whitespace: inc result.a
+  while result.b >= result.a and s[result.b] in Whitespace: dec result.b
+
+iterator items*(n: XmlNode): lent XmlNode =
+  for i in 0 ..< n.children.len:
+    yield n.children[i]
+
+let noAttr = ""
+
+func attr*(n: XmlNode, name: string): lent string =
   ## The value of attribute `name`, or "" if `n` has none.
-  for (key, val) in n.attrs:
-    if key == name: return val
-  ""
+  for i in 0 ..< n.attrs.len:
+    if n.attrs[i][0] == name: return n.attrs[i][1]
+  {.cast(noSideEffect).}:
+    result = noAttr
 
 func innerText*(n: XmlNode): string =
   ## The text of `n` and everything under it, in document order.
   if n.kind != xnElement: return n.str
+  result = n.lead
   for c in n.children:
     result.add c.innerText
+
+func trimmedText*(n: XmlNode): string =
+  ## `innerText` without the whitespace around it.
+  if not n.isLeaf: return n.innerText.strip()
+  let at = trimmed(n.lead)
+  n.lead.substr(at.a, at.b)
+
+func trimmedTextIs*(n: XmlNode, s: string): bool =
+  if not n.isLeaf: return n.innerText.strip() == s
+  let at = trimmed(n.lead)
+  at.len == s.len and (s.len == 0 or
+    equalMem(addr n.lead[at.a], addr s[0], s.len))
+
+func trimmedInt*(n: XmlNode, v: var BiggestInt): bool =
+  ## Reads the whole of `trimmedText` as an integer, if it is one.
+  if not n.isLeaf: return toBiggestInt(n.innerText.strip(), v)
+  let at = trimmed(n.lead)
+  at.len > 0 and toBiggestInt(n.lead.toOpenArray(at.a, at.b), v)
 
 macro `<>`*(x: untyped): untyped =
   ## `<>tag(key = value, child)` builds an element, as in std/xmltree.
@@ -140,6 +188,7 @@ proc addEscapedAttr(buf: var string, s: string) =
     else: discard
 
 func hasText(n: XmlNode): bool =
+  if n.hasLead: return true
   for c in n.children:
     if c.kind != xnElement: return true
   false
@@ -178,13 +227,14 @@ proc write(w: var XmlWriter, n: XmlNode, indent: int, addNewLines,
     w.buf.add "=\""
     w.buf.addEscapedAttr val
     w.buf.add '"'
-  if n.children.len == 0:
+  if n.children.len == 0 and not n.hasLead:
     w.buf.add " />"
     return
   w.buf.add '>'
+  w.buf.addEscaped n.lead
 
   let indentNext = if inline: indent else: min(indent + 2, max(indent, 80))
-  var lastNodeIsText = false
+  var lastNodeIsText = n.hasLead
   for c in n.children:
     w.write(c, indentNext, addNewLines, lastNodeIsText)
     lastNodeIsText = c.kind != xnElement
@@ -252,13 +302,6 @@ template addError(r: var XmlReader, msg: string) =
   # the error, so a template skips that for the rest of a broken document.
   if r.errors.len == 0:
     r.errors.add msg
-
-proc addText(parent: XmlNode, text: string) =
-  # Adjacent runs share one node: innerText reads the same, with fewer nodes.
-  if parent.children.len > 0 and parent.children[^1].kind == xnText:
-    parent.children[^1].str.add text
-  else:
-    parent.children.add newText(text)
 
 proc parseChildren(r: var XmlReader, n: XmlNode, depth: int)
     {.raises: [IOError].} =

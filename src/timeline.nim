@@ -330,7 +330,8 @@ proc initLinearTimeline*(src: ptr string, tb: AVRational, bg: RGBColor,
   var clips2: seq[Clip2]
   let clips = linearClips(src, effects, actionIndex, 0, clips2)
 
-  result = v3(tb: tb, bg: bg, effects: effects, clips2: clips2, res: mi.getRes(), templateFile: src)
+  result = v3(tb: tb, bg: bg, effects: effects, clips2: move(clips2),
+    res: mi.getRes(), templateFile: src)
   mutHelper(result, mi, clips)
 
 proc appendLinearTimeline*(tl: var v3, src: ptr string, mi: MediaInfo,
@@ -512,7 +513,7 @@ proc toNonLinear*(src: ptr string, tb: AVRational, mi: MediaInfo,
         clips2.add Clip2(start: chunk[0], `end`: chunk[1], effect: e)
         start += dur
 
-  result = v3(tb: tb, effects: effects, clips2: clips2, templateFile: src)
+  result = v3(tb: tb, effects: move(effects), clips2: move(clips2), templateFile: src)
   result.res = mi.getRes()
   mutHelper(result, mi, clips)
 

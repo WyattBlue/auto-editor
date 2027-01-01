@@ -23,10 +23,8 @@ func readTbNtsc(tb: int, ntsc: bool): AVRational =
   return AVRational(num: tb.cint, den: 1)
 
 proc xmlInt(node: XmlNode, lo = low(int64), hi = high(int64)): int64 =
-  let s = node.innerText.strip()
-  if not toBiggestInt(s, result): error &"Invalid <{node.tag}> value: '{s}'"
-  if result < lo or result > hi:
-    error &"Invalid <{node.tag}> value: '{s}'"
+  if not node.trimmedInt(result) or result < lo or result > hi:
+    error &"Invalid <{node.tag}> value: '{node.trimmedText}'"
 
 proc readRate(rateNode: XmlNode): AVRational =
   var timebase = 30
@@ -36,7 +34,7 @@ proc readRate(rateNode: XmlNode): AVRational =
       if rc.tag == "timebase":
         timebase = xmlInt(rc, 1, high(cint)).int
       elif rc.tag == "ntsc":
-        ntsc = rc.innerText.strip() == "TRUE"
+        ntsc = rc.trimmedTextIs("TRUE")
   readTbNtsc(timebase, ntsc)
 
 func num(s: string): (bool, float) =
@@ -53,7 +51,7 @@ func readParam(parmNode: XmlNode): (string, seq[(float, float)]) =
     if c.kind == xnElement:
       case c.tag
       of "parameterid":
-        result[0] = c.innerText.strip()
+        result[0] = c.trimmedText
       of "value":
         let (ok, v) = num(c.innerText)
         if ok: result[1].add (0.0, v)
@@ -120,7 +118,7 @@ proc readFilters(filterNode: XmlNode, acts: var seq[Action], remap: var Remap,
     srcIn, srcOut: float) =
   for c in filterNode:
     if c.kind == xnElement and c.tag == "enabled" and
-        c.innerText.strip() == "FALSE":
+        c.trimmedTextIs("FALSE"):
       return
 
   for effectTag in filterNode:
@@ -130,7 +128,7 @@ proc readFilters(filterNode: XmlNode, acts: var seq[Action], remap: var Remap,
       for effectChild in effectTag:
         if effectChild.kind == xnElement:
           if effectChild.tag == "effectid":
-            effectId = effectChild.innerText.strip()
+            effectId = effectChild.trimmedText
           elif effectChild.tag == "parameter":
             let (id, vals) = readParam(effectChild)
             if id != "" and vals.len > 0:
@@ -172,7 +170,7 @@ proc readFilters(filterNode: XmlNode, acts: var seq[Action], remap: var Remap,
           acts.addFixed Action(kind: actVolume, kf: kf)
       else: discard
 
-type FileInfo = object
+type FileInfo = ref object
   src: ptr string
   channels: seq[int] # each audio stream's channel count, in stream order
 
@@ -182,10 +180,11 @@ proc resolveFile(fileNode: XmlNode, files: var Table[string, FileInfo],
   let fileId = fileNode.attr("id")
   if fileId != "" and fileId in files:
     return files[fileId]
+  result = FileInfo()
   for fc in fileNode:
     if fc.kind == xnElement:
       if fc.tag == "pathurl":
-        result.src = interner.intern(uriToPath(fc.innerText.strip()))
+        result.src = interner.intern(uriToPath(fc.trimmedText))
       elif fc.tag == "media":
         for m in fc:
           if m.kind == xnElement and m.tag == "audio":
@@ -220,7 +219,7 @@ proc readTransition(node: XmlNode, audio: bool): Transition =
         # An unknown transition plays as a dissolve.
         for f in c:
           if f.kind == xnElement and f.tag in ["effectid", "name"] and
-              kindFromName(f.innerText.strip(), not audio, kind):
+              kindFromName(f.trimmedText, not audio, kind):
             break
         if kind == tkDipToBlackLegacy:
           # A light dip color dips to white.
@@ -237,11 +236,11 @@ proc readTransition(node: XmlNode, audio: bool): Transition =
                     inc count
           if count > 0 and total div count > 127: kind = tkDipToWhiteLegacy
       of "alignment":
-        alignment = case c.innerText.strip()
+        alignment = case c.trimmedText
           of "start", "start-black": taStart
           of "center": taCenter
           of "end", "end-black": taEnd
-          else: error &"Unsupported transition alignment: '{c.innerText.strip()}'"
+          else: error &"Unsupported transition alignment: '{c.trimmedText}'"
       else: discard
   if startVal < 0 or endVal <= startVal:
     error "Invalid transitionitem: <start> must come before <end>"
@@ -260,14 +259,14 @@ proc generatorColor(effect: XmlNode): (bool, RGBColor) =
   for c in effect:
     if c.kind == xnElement:
       case c.tag
-      of "name": name = c.innerText.strip().toLowerAscii()
-      of "effectid": id = c.innerText.strip().toLowerAscii()
+      of "name": name = c.trimmedText.toLowerAscii()
+      of "effectid": id = c.trimmedText.toLowerAscii()
       of "parameter":
         var isFill = false
         var value: XmlNode = nil
         for pc in c:
           if pc.kind != xnElement: continue
-          if pc.tag == "parameterid": isFill = pc.innerText.strip() == "fillcolor"
+          if pc.tag == "parameterid": isFill = pc.trimmedTextIs("fillcolor")
           elif pc.tag == "value": value = pc
         if isFill and value != nil:
           for ch in value:
@@ -306,8 +305,8 @@ proc readMarker(node: XmlNode): (bool, Marker) =
   for c in node:
     if c.kind == xnElement:
       case c.tag
-      of "name": marker.name = c.innerText.strip()
-      of "comment": marker.note = c.innerText.strip()
+      of "name": marker.name = c.trimmedText
+      of "comment": marker.note = c.trimmedText
       of "in": marker.start = xmlInt(c, -1, maxFrames)
       of "out": stop = xmlInt(c, -1, maxFrames)
       of "pproColor": marker.color = fromPproColor(xmlInt(c, 0, high(uint32).int64))
@@ -368,9 +367,9 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
           of "file": fileNode = ci
           of "effect": effectNode = ci
           of "sequence": nested = true
-          of "stillframe": still = ci.innerText.strip() == "TRUE"
+          of "stillframe": still = ci.trimmedTextIs("TRUE")
           of "stillframeoffset": stillOffset = xmlInt(ci, 0, maxFrames)
-          of "enabled": enabled = ci.innerText.strip() != "FALSE"
+          of "enabled": enabled = not ci.trimmedTextIs("FALSE")
           of "filter": filterNodes.add ci
           of "marker": markerNodes.add ci
           of "rate": clipTb = readRate(ci)
@@ -395,6 +394,7 @@ proc parseTrack(trackNode: XmlNode, files: var Table[string, FileInfo],
         var fill: RGBColor
         var file: FileInfo
         if generator:
+          file = FileInfo()
           var known = false
           if effectNode != nil: (known, fill) = generatorColor(effectNode)
           if not known or audio:
@@ -578,12 +578,12 @@ proc fcp7ReadXml*(path: string, interner: var StringInterner): v3 =
                   elif sc.tag == "height": h = xmlInt(sc, 1, high(int32)).int32
                 res = (w, h)
           of "track":
-            let (clips, transitions, _, clipMarkers) = parseTrack(vidChild, files,
+            var track = parseTrack(vidChild, files,
               effects, effectIndex, interner, audio = false, res, tb, dropped)
-            markers.add clipMarkers
-            if clips.len > 0:
-              vobjs.add clips
-              vtrans.add transitions
+            markers.add track.markers
+            if track.clips.len > 0:
+              vobjs.add move(track.clips)
+              vtrans.add move(track.transitions)
           else: discard
       of "audio":
         for audChild in mediaChild:
@@ -600,23 +600,24 @@ proc fcp7ReadXml*(path: string, interner: var StringInterner): v3 =
           of "track":
             let idx = audChild.attr("currentExplodedTrackIndex")
             if idx == "" or idx == "0":
-              let (clips, transitions, laterChannels, clipMarkers) = parseTrack(
+              var track = parseTrack(
                 audChild, files, effects, effectIndex, interner, audio = true, res, tb,
                 dropped)
-              markers.add clipMarkers
+              markers.add track.markers
               # Clips play whole streams, which the stream's first-channel track
               # already holds.
-              if clips.len > 0 and not laterChannels:
-                aobjs.add clips
-                atrans.add transitions
+              if track.clips.len > 0 and not track.laterChannels:
+                aobjs.add move(track.clips)
+                atrans.add move(track.transitions)
           else: discard
       else: discard
 
   let bg = RGBColor(red: 0, green: 0, blue: 0)
-  result = v3(tb: tb, bg: bg, sr: sr, res: res, v: vobjs, a: aobjs, effects: effects)
+  result = v3(tb: tb, bg: bg, sr: sr, res: res, v: move(vobjs), a: move(aobjs),
+    effects: move(effects))
   if vtrans.anyIt(it.len > 0) or atrans.anyIt(it.len > 0):
-    result.vt = vtrans
-    result.at = atrans
+    result.vt = move(vtrans)
+    result.at = move(atrans)
     result.validateTransitions()
   # A clip's video and each of its audio channels repeat its markers.
   markers.sort(proc (a, b: Marker): int = cmp(a.start, b.start))
@@ -626,8 +627,8 @@ proc fcp7ReadXml*(path: string, interner: var StringInterner): v3 =
   result.updateNumberOfSrc()
   # The layout of the first audio clip's stream, as rendering its source would.
   var channels = 2
-  if aobjs.len > 0 and aobjs[0].len > 0:
-    let first = aobjs[0][0]
+  if result.a.len > 0 and result.a[0].len > 0:
+    let first = result.a[0][0]
     for file in files.values:
       if file.src == first.src and first.stream < file.channels.len:
         channels = file.channels[first.stream]

@@ -224,22 +224,22 @@ proc shotcutWriteMlt*(output: string, tl: v3) =
     "in": "00:00:00.000",
     "out": global_last
   }.toXmlAttributes()
-  entry.add(newText("1"))
+  entry.addText "1"
   playlist.add(entry)
   mlt.add(playlist)
 
   var clipTagNames: seq[string] = @[]
 
-  var base: seq[Clip]
-  var transitions: seq[Transition]
+  var base {.cursor.}: seq[Clip]
+  var given {.cursor.}: seq[Transition]
   if tl.v.len > 0:
     base = tl.v[0]
-    if tl.vt.len > 0: transitions = tl.vt[0]
+    if tl.vt.len > 0: given = tl.vt[0]
   elif tl.a.len > 0:
     base = tl.a[0]
-    if tl.at.len > 0: transitions = tl.at[0]
+    if tl.at.len > 0: given = tl.at[0]
   # A clip without a source file becomes a blank, so the background shows.
-  transitions = sourcedTransitions(base, transitions)
+  let transitions = sourcedTransitions(base, given)
   var layer = base.filterIt(it.src != nil)
   # A hold plays from the start of a chain of its own, frozen on its frame.
   var held = newSeq[int64](layer.len)

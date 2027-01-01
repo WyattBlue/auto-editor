@@ -37,9 +37,8 @@ func setTbNtsc(tb: AVRational): (int64, string) =
 
 
 func elem(tag, text: sink string): XmlNode =
-  let e = newElement(tag)
-  e.add newText(text)
-  return e
+  result = newElement(tag)
+  result.addText text
 
 func param(id, name, value: string, min = "", max = ""): XmlNode =
   let p = <>parameter(authoringApp = "PremierePro")
@@ -316,12 +315,14 @@ proc premiereWriteAudio(audio: XmlNode, files: var FileDefs, tl: v3,
   let hasVideo = tl.hasBaseVideo
   var transitionPlans = newSeq[seq[TransitionLink]](tl.a.len)
   for i in 0 ..< tl.a.len:
-    let transitions = (if i < tl.at.len: tl.at[i] else: @[])
+    var transitions {.cursor.}: seq[Transition]
+    if i < tl.at.len: transitions = tl.at[i]
     transitionPlans[i] = transitionPlan(tl.a[i], transitions)
   for atrack in audioPlan:
     let alayer {.cursor.} = tl.a[atrack.layerIdx]
     let track = newElement("track")
-    let transitions = (if atrack.layerIdx < tl.at.len: tl.at[atrack.layerIdx] else: @[])
+    var transitions {.cursor.}: seq[Transition]
+    if atrack.layerIdx < tl.at.len: transitions = tl.at[atrack.layerIdx]
     let transitionLinks {.cursor.} = transitionPlans[atrack.layerIdx]
     track.attrs = {
       "currentExplodedTrackIndex": $atrack.explodedIndex,
@@ -518,7 +519,8 @@ proc fcp7WriteXml*(name, output: string, tl: v3, probes: Probes) =
       if vlayer.len != 0:
         let track = newElement("track")
         let trackStart = videoTrackStart[vIdx]
-        let transitions = (if vIdx < tl.vt.len: tl.vt[vIdx] else: @[])
+        var transitions {.cursor.}: seq[Transition]
+        if vIdx < tl.vt.len: transitions = tl.vt[vIdx]
         let transitionLinks = transitionPlan(vlayer, transitions)
 
         for j, clip in vlayer.pairs:

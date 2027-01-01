@@ -8,7 +8,7 @@ import ../util/xml
 proc addProp*(parent: XmlNode, name, value: sink string) =
   let prop = newElement("property")
   prop.attrs = {"name": name}.toXmlAttributes()
-  prop.add(newText(value))
+  prop.addText value
   parent.add(prop)
 
 func gainToDb*(gain: float32): string =

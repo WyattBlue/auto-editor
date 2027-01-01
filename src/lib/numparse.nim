@@ -4,7 +4,7 @@
 
 import std/parseutils
 
-func toBiggestInt*(s: string, n: var BiggestInt): bool =
+func toBiggestInt*(s: openArray[char], n: var BiggestInt): bool =
   ## False for text that isn't an integer or is one too large to hold.
   var parsed: BiggestInt
   try:
