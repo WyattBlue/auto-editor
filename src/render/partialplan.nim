@@ -231,6 +231,7 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, opts: RenderOptions,
     skip "the video's frame rate isn't the timeline's"
   if video.pixFmt != AV_PIX_FMT_NONE: skip "a pixel format was asked for"
   if video.colorRange != crSource: skip "a color range was asked for"
+  if video.colorSpace != csSource: skip "a color space was asked for"
   if video.profile != "": skip "a profile was asked for"
 
   let encoder = initCodec(video.codec)

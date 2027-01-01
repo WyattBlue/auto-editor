@@ -489,10 +489,23 @@ func rangeOf(frame: ptr AVFrame): cint =
   elif frame.color_range == 0: 1
   else: frame.color_range
 
+func spaceOf(frame: ptr AVFrame): cint =
+  ## A YUV frame's matrix: one without a tag is taken as players take it,
+  ## BT.709 for HD and BT.601 below.
+  if frame.colorspace != 2: frame.colorspace
+  elif frame.width >= 1280 or frame.height > 576: 1
+  else: 6
+
+func sameMatrix(a, b: cint): bool =
+  # BT.470BG and SMPTE 170M are BT.601's one matrix under two names.
+  a == b or ((a == 5 or a == 6) and (b == 5 or b == 6))
+
 proc reformat*(frame: ptr AVFrame, format: AVPixelFormat, width: cint = 0,
-    height: cint = 0, ctx: ptr SwsContext = nil, colorRange: cint = 0): ptr AVFrame =
-  ## With a `colorRange` (1 limited, 2 full), a YUV result is converted to
-  ## it; without, it keeps the frame's.
+    height: cint = 0, ctx: ptr SwsContext = nil, colorRange: cint = 0,
+    colorSpace: cint = 2): ptr AVFrame =
+  ## With a `colorRange` (1 limited, 2 full) or a `colorSpace` (an
+  ## AVColorSpace), a YUV result is converted to it; without, it keeps the
+  ## frame's.
   if frame == nil:
     return nil
 
@@ -502,9 +515,18 @@ proc reformat*(frame: ptr AVFrame, format: AVPixelFormat, width: cint = 0,
   let dstWidth = if width > 0: width else: srcWidth
   let dstHeight = if height > 0: height else: srcHeight
 
-  let toRange = (if format.isRgb: 0.cint else: colorRange)
+  # Nothing to look up on the usual call, which asks for neither.
+  var toRange = 0.cint
+  var toSpace, fromSpace = 2.cint
+  var newMatrix = false
+  if (colorRange != 0 or colorSpace != 2) and not format.isRgb:
+    toRange = colorRange
+    toSpace = colorSpace
+    if toSpace != 2 and not srcFormat.isRgb:
+      fromSpace = frame.spaceOf
+      newMatrix = not sameMatrix(fromSpace, toSpace)
   if srcFormat == format and srcWidth == dstWidth and srcHeight == dstHeight and
-      (toRange == 0 or frame.rangeOf == toRange):
+      (toRange == 0 or frame.rangeOf == toRange) and not newMatrix:
     return frame
 
   let newFrame = av_frame_alloc()
@@ -537,7 +559,8 @@ proc reformat*(frame: ptr AVFrame, format: AVPixelFormat, width: cint = 0,
     newFrame.colorspace = frame.colorspace
   if toRange != 0:
     newFrame.color_range = toRange
-
+  if toSpace != 2:
+    newFrame.colorspace = toSpace
   var ret = av_frame_get_buffer(newFrame, 32)
   if ret < 0:
     error &"Failed to allocate buffer for new frame: {ret}"
@@ -549,7 +572,14 @@ proc reformat*(frame: ptr AVFrame, format: AVPixelFormat, width: cint = 0,
       ownedCtx = newSwsCtx()
       ownedCtx
 
+  # swscale takes an untagged frame as BT.601 whatever its size, so it is
+  # told what this one is taken as.
+  let tagged = frame.colorspace
+  if newMatrix:
+    frame.colorspace = fromSpace
   ret = sws_scale_frame(swsCtx, newFrame, frame)
+  if newMatrix:
+    frame.colorspace = tagged
 
   sws_free_context(addr ownedCtx)
 
@@ -1349,25 +1379,18 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   let twin = pix_fmt.limitedTwin
   if twin != AV_PIX_FMT_NONE and userFmt:
     warning &"j pix_fmts are deprecated. Set: -pix_fmt {twin} -color_range pc instead."
-  proc lists(format: AVPixelFormat): bool =
-    if pixFmts == nil: return true
-    var i = 0
-    while pixFmts[i].cint != -1:
-      if pixFmts[i] == format: return true
-      i += 1
-
   # A full-range format, asked for or the source's, can't hold another
   # range: the plain format takes either, by its tag.
   if twin != AV_PIX_FMT_NONE and (userFmt or colorRange != crSource):
     if colorRange == crSource:
       colorRange = crFull
-    if lists(twin):
+    if pixFmts.holds(twin):
       pix_fmt = twin
     elif userFmt:
       # Named, it's kept; one the encoder lacks is refused below.
-      if colorRange == crLimited and lists(pix_fmt):
+      if colorRange == crLimited and pixFmts.holds(pix_fmt):
         error &"Encoder {codec.name} only takes {$pix_fmt} in full range"
-    elif colorRange == crLimited or not lists(pix_fmt):
+    elif colorRange == crLimited or not pixFmts.holds(pix_fmt):
       # The source's: the nearest format the encoder has is picked below.
       pix_fmt = twin
   # What every frame is converted to, or 0 to leave each as it comes.
@@ -1433,6 +1456,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
     encoderCtx.color_range = 0 # AVCOL_RANGE_UNSPECIFIED
   if outRange != 0 and not pix_fmt.isRgb:
     encoderCtx.color_range = outRange
+  let outSpace = (if video.colorSpace == csSource: 2.cint else: video.colorSpace.ord.cint)
+  if outSpace != 2 and not pix_fmt.isRgb:
+    encoderCtx.colorspace = outSpace
 
   if encode:
     encoderCtx.open()
@@ -2559,7 +2585,8 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
         frame = scaled
     if opts.videoHook != nil:
       frame = opts.videoHook(frame, opts.videoHookData)
-    let reformatted = frame.reformat(pix_fmt, ctx = reformatCtx, colorRange = outRange)
+    let reformatted = frame.reformat(pix_fmt, ctx = reformatCtx, colorRange = outRange,
+      colorSpace = outSpace)
     if reformatted != nil and reformatted != frame:
       av_frame_free(addr frame)
       frame = reformatted

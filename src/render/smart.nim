@@ -178,17 +178,7 @@ func frameAt*(ts: int64, tb, fps: AVRational): int64 =
   int64(round(float(ts) * float(tb) * float(fps)))
 
 proc encoderSupports*(encoder: ptr AVCodec, format: AVPixelFormat): bool =
-  if encoder == nil:
-    return false
-  let pixFmts = encoder.supportedPixFmts
-  if pixFmts == nil:
-    return true
-  var i = 0
-  while pixFmts[i] != AV_PIX_FMT_NONE:
-    if pixFmts[i] == format:
-      return true
-    inc i
-  false
+  encoder != nil and encoder.supportedPixFmts.holds(format)
 
 proc encodeFormat*(encoder: ptr AVCodec, format: AVPixelFormat): AVPixelFormat =
   ## The format `encoder` takes a source's `format` frames in without

@@ -10,4 +10,4 @@ import ./[conductor, editexpr, job, log, timeline]
 export Edit, makeEdit, write, render, close, timeline, TimelineExport
 export editexpr, job
 export EditOptions, RenderOptions, Mux, SetAction, VideoSettings, AudioSettings, Scale,
-  ScaleAlgo, ColorRange, ExportKind
+  ScaleAlgo, ColorRange, ColorSpace, ExportKind

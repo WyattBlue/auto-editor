@@ -485,7 +485,7 @@ const mainArgumentOptions = {
   coExport, coTimebase, coFrameRate, coSampleRate, coResolution,
   coBackground,
   coYtDlpLocation, coOutputFormat, coYtDlpExtras, coProgress, coVcodec,
-  coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coColorRange,
+  coVideoBitrate, coCrf, coGop, coVprofile, coPreset, coPixFmt, coColorRange, coColorspace,
   coScale, coFont, coAcodec,
   coLayout, coAudioBitrate, coAudioNormalize, coKey, coWhen,
 }
@@ -666,6 +666,18 @@ judge making cuts.
       of "tv", "limited", "mpeg": video.colorRange = crLimited
       of "pc", "full", "jpeg": video.colorRange = crFull
       else: error &"{expectingKey} must be tv or pc, not '{key}'"
+    of coColorspace:
+      let name = key.toLowerAscii
+      var known = false
+      # Spelled out: an enum with gaps in its numbers can't be counted through.
+      const spaces = [csBt709, csSmpte170m, csBt470bg, csBt2020nc, csSmpte240m, csFcc]
+      for space in spaces:
+        if $space == name:
+          (video.colorSpace, known) = (space, true)
+      if not known:
+        let names = mapIt(spaces, $it)
+        error &"{expectingKey}: unknown color space '{key}'" &
+          didYouMean(name, names) & "\nColor spaces: " & names.join(", ")
     of coAcodec:
       audio.codec = codecAlias(key)
     of coLayout:

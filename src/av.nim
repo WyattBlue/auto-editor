@@ -31,6 +31,17 @@ proc supportedConfig[T](codec: ptr AVCodec,
     return nil
   return cast[ptr UncheckedArray[T]](configPtr)
 
+func holds*(formats: ptr UncheckedArray[AVPixelFormat], format: AVPixelFormat): bool =
+  ## Whether an encoder's list of formats has `format`. One with no list
+  ## takes any.
+  if formats == nil:
+    return true
+  var i = 0
+  while formats[i] != AV_PIX_FMT_NONE:
+    if formats[i] == format:
+      return true
+    inc i
+
 proc supportedPixFmts*(codec: ptr AVCodec): ptr UncheckedArray[AVPixelFormat] =
   supportedConfig[AVPixelFormat](codec, AV_CODEC_CONFIG_PIX_FORMAT)
 
