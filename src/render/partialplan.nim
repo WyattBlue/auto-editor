@@ -229,7 +229,7 @@ proc partialLosslessPlan*(output: OutputContainer, tl: v3, opts: RenderOptions,
   # Copied packets are placed a timeline frame apart.
   if video.vfr or (video.frameRate.isValid and video.frameRate != tl.tb):
     skip "the video's frame rate isn't the timeline's"
-  if video.pixFmt != "": skip "a pixel format was asked for"
+  if video.pixFmt != AV_PIX_FMT_NONE: skip "a pixel format was asked for"
   if video.colorRange != crSource: skip "a color range was asked for"
   if video.profile != "": skip "a profile was asked for"
 

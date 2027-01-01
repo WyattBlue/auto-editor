@@ -657,7 +657,9 @@ judge making cuts.
     of coPreset:
       video.preset = key
     of coPixFmt:
-      video.pixFmt = key
+      video.pixFmt = av_get_pix_fmt(key.cstring)
+      if video.pixFmt == AV_PIX_FMT_NONE:
+        error &"Unknown pixel format: {key}"
     of coColorRange:
       # FFmpeg's names for the two.
       case key.toLowerAscii

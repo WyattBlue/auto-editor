@@ -123,7 +123,7 @@ type
     codec*: string = "auto"
     profile*: string = ""
     preset*: string = ""
-    pixFmt*: string = ""
+    pixFmt*: AVPixelFormat = AV_PIX_FMT_NONE # none is the first video's
     colorRange*: ColorRange
     scales*: seq[Scale]
     frameRate*: AVRational = AVRational(num: 0, den: 0)

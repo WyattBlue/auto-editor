@@ -1340,11 +1340,9 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
           encoderCtx.pix_fmt != AV_PIX_FMT_NONE:
         pix_fmt = AVPixelFormat(cn.video[0].codecpar.format)
 
-  let userFmt = video.pixFmt != ""
+  let userFmt = video.pixFmt != AV_PIX_FMT_NONE
   if userFmt:
-    pix_fmt = av_get_pix_fmt(cstring(video.pixFmt))
-    if pix_fmt == AV_PIX_FMT_NONE:
-      error &"Unknown pixel format: {video.pixFmt}"
+    pix_fmt = video.pixFmt
 
   let pixFmts = codec.supportedPixFmts
   var colorRange = video.colorRange
@@ -1384,7 +1382,7 @@ proc makeNewVideoFrames*(output: var OutputContainer, timeline: ptr v3,
   if needValidFmt:
     # A format the user asked for by name must not be silently swapped.
     if userFmt and pixFmts != nil:
-      error &"Encoder {codec.name} does not support pixel format: {video.pixFmt}"
+      error &"Encoder {codec.name} does not support pixel format: {$video.pixFmt}"
     if pixFmts != nil:
       let best = avcodec_find_best_pix_fmt_of_list(pixFmts, pix_fmt, 0, nil)
       pix_fmt = if best != AV_PIX_FMT_NONE: best else: AV_PIX_FMT_YUV420P
