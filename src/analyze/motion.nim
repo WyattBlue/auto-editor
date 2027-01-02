@@ -7,6 +7,9 @@ import ../[av, cache, ffmpeg, log]
 import ../util/[bar, rational]
 import ../lib/dnorm16
 
+when defined(macosx):
+  import ../lib/vtdecode
+
 when defined(arm64) or defined(aarch64):
   type Vec8x16 {.importc: "uint8x16_t", header: "<arm_neon.h>".} = object
 
@@ -68,6 +71,10 @@ type
     codecCtx*: ptr AVCodecContext
     tb*: AVRational
     videoIndex*: cint
+    when defined(macosx):
+      vt: VtDecoder ## decodes in place of `codecCtx` when set
+      vtFormat: AVPixelFormat
+      vtRange: AVColorRange
 
   CropRect = object
     x, y, w, h: cint
@@ -132,9 +139,40 @@ proc createFilterGraph(timeBase: AVRational, pixFmtName: string,
 
   return (filterGraph, bufferSrc, bufferSink)
 
+proc useVideoToolbox*(processor: var VideoProcessor, stream: ptr AVStream) =
+  ## Decode with VideoToolbox where it can: several frames at once on the
+  ## hardware is a few times faster than every core on the software decoder.
+  when defined(macosx):
+    let par = stream.codecpar
+    let format = AVPixelFormat(par.format)
+    let bits =
+      if format in [AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUVJ420P]: 8
+      elif $format == "yuv420p10le": 10
+      else: 0
+    # Fields come out of the hardware as they went in; software weaves them.
+    if bits == 0 or par.codec_id notin [ID_H264, ID_HEVC] or par.field_order > 1:
+      return
+    # The hardware takes about as long for any frame, where software takes
+    # longer the more bits a frame has. Measured on an M-series Mac, they
+    # break even near 100 kbit a frame: 3 Mbit/s at 30 fps.
+    let bitRate =
+      if par.bit_rate > 0: par.bit_rate else: processor.formatCtx.bit_rate
+    let rate = stream.avg_frame_rate
+    if rate.num <= 0 or rate.den <= 0 or
+        bitRate.float * rate.den.float / rate.num.float < 100_000:
+      return
+    let fullRange = format == AV_PIX_FMT_YUVJ420P or par.color_range == 2
+    processor.vt = openVtDecoder(par.codec_id == ID_HEVC, par.extradata,
+      par.extradata_size, par.width, par.height, bits, fullRange)
+    processor.vtFormat =
+      if bits == 8: AV_PIX_FMT_NV12 else: av_get_pix_fmt("p010le")
+    processor.vtRange = par.color_range
+
 func pipelineFormat(processor: VideoProcessor,
     crop: CropRect): AVPixelFormat =
   ## The format a `FramePump`'s frames come in.
+  when defined(macosx):
+    if not processor.vt.isNil: return processor.vtFormat
   # Cropping moves data pointers, which can't land mid-byte, so FFmpeg skips
   # the left and top crop for 1-bit formats. Those frames go to gray first.
   if crop.w > 0 and processor.codecCtx.pix_fmt.isBitstream: AV_PIX_FMT_GRAY8
@@ -163,6 +201,17 @@ type FramePump = object
   graySws: ptr SwsContext
   grayFrame: ptr AVFrame
   untag, receiving, flushing: bool
+  when defined(macosx):
+    vt: VtDecoder
+    vtKeyed: bool ## a keyframe has gone in, so what follows can be decoded
+    vtYielded: bool
+    vtLast: int64 ## pts of the last frame handed on
+    # Set once VideoToolbox fails a frame: the software decoder, which hides
+    # damage where it can, takes over after the last frame handed on, and its
+    # frames are put in the format the graphs expect.
+    fixFormat: AVPixelFormat
+    fixSws: ptr SwsContext
+    fixFrame: ptr AVFrame
 
 proc open(pump: var FramePump, processor: VideoProcessor, crop: CropRect) =
   pump.processor = processor
@@ -173,7 +222,10 @@ proc open(pump: var FramePump, processor: VideoProcessor, crop: CropRect) =
     error "Could not allocate packet/frame"
 
   let pixelFormat = processor.pipelineFormat(crop)
-  if pixelFormat != processor.codecCtx.pix_fmt:
+  when defined(macosx):
+    pump.vt = processor.vt
+  if pixelFormat == AV_PIX_FMT_GRAY8 and
+      pixelFormat != processor.codecCtx.pix_fmt:
     pump.graySws = sws_alloc_context()
     pump.grayFrame = av_frame_alloc()
     if pump.graySws == nil or pump.grayFrame == nil:
@@ -189,13 +241,107 @@ proc close(pump: var FramePump) =
   av_frame_free(addr pump.frame)
   sws_free_context(addr pump.graySws)
   av_frame_free(addr pump.grayFrame)
+  when defined(macosx):
+    if not pump.vt.isNil: pump.vt.close()
+    sws_free_context(addr pump.fixSws)
+    av_frame_free(addr pump.fixFrame)
   avcodec_free_context(addr pump.processor.codecCtx)
+
+proc finish(pump: var FramePump) =
+  let frame = pump.frame
+  let crop = pump.crop
+  if crop.w > 0:
+    # Clamp to this frame: the stream can change resolution mid-way.
+    let cw = min(crop.w, frame.width)
+    let ch = min(crop.h, frame.height)
+    let cx = min(crop.x, frame.width - cw)
+    let cy = min(crop.y, frame.height - ch)
+    cropView(frame, cx, cy, frame.width - cw - cx, frame.height - ch - cy)
+  if pump.untag:
+    frame.colorspace = AVColorSpace(2) # AVCOL_SPC_UNSPECIFIED
+
+when defined(macosx):
+  proc releaseVtFrame(opaque: pointer, data: ptr uint8) {.cdecl.} =
+    vtRelease(opaque)
+
+  proc toSoftware(pump: var FramePump) =
+    pump.vt.close()
+    pump.vt = nil
+    pump.flushing = false
+    pump.fixFormat = pump.processor.vtFormat
+    pump.fixSws = sws_alloc_context()
+    pump.fixFrame = av_frame_alloc()
+    let formatCtx = pump.processor.formatCtx
+    let sought =
+      if pump.vtYielded:
+        av_seek_frame(formatCtx, pump.processor.videoIndex, pump.vtLast,
+          AVSEEK_FLAG_BACKWARD)
+      else: -1
+    if pump.fixSws == nil or pump.fixFrame == nil or (sought < 0 and
+        av_seek_frame(formatCtx, -1, 0, AVSEEK_FLAG_BACKWARD) < 0):
+      error "Could not start decoding over"
+
+  proc nextVt(pump: var FramePump): bool =
+    ## The next frame VideoToolbox decodes; false once the stream is over, or,
+    ## with `pump.vt` set to nil, when the rest is for the software decoder.
+    let frame = pump.frame
+    var got: VtFrame
+    while true:
+      while pump.vt.receive(got):
+        # A failed frame is counted before any frame after it is let out.
+        if pump.vt.errors > 0:
+          vtRelease(got.buffer)
+          break
+        if got.skip or got.pts == AV_NOPTS_VALUE:
+          vtRelease(got.buffer)
+          continue
+        frame.format = pump.processor.vtFormat.cint
+        frame.width = got.width
+        frame.height = got.height
+        frame.pts = got.pts
+        frame.color_range = pump.processor.vtRange
+        for p in 0 .. 1:
+          frame.data[p] = got.data[p]
+          frame.linesize[p] = got.stride[p]
+        # The frame is the decoder's own memory, read in place.
+        frame.buf[0] = av_buffer_create(got.data[0],
+          csize_t(got.stride[0] * got.height), releaseVtFrame, got.buffer, 1)
+        if frame.buf[0] == nil:
+          vtRelease(got.buffer)
+          error "Could not allocate packet/frame"
+        pump.vtYielded = true
+        pump.vtLast = got.pts
+        return true
+      if pump.vt.errors > 0:
+        pump.toSoftware()
+        return false
+      if pump.flushing:
+        return false
+
+      let packet = pump.packet
+      if av_read_frame(pump.processor.formatCtx, packet) < 0:
+        pump.vt.flush()
+        pump.flushing = true
+        continue
+      if packet.stream_index == pump.processor.videoIndex:
+        if (packet.flags and AV_PKT_FLAG_KEY) != 0: pump.vtKeyed = true
+        if pump.vtKeyed and packet.size > 0:
+          let pts = if packet.pts != AV_NOPTS_VALUE: packet.pts else: packet.dts
+          pump.vt.send(packet.data, packet.size, pts, packet.dts,
+            (packet.flags and AV_PKT_FLAG_DISCARD) != 0)
+      av_packet_unref(packet)
 
 proc next(pump: var FramePump): bool =
   ## Put the next frame in `pump.frame`; false once the stream is over.
   let frame = pump.frame
   let codecCtx = pump.processor.codecCtx
   av_frame_unref(frame)
+  when defined(macosx):
+    if not pump.vt.isNil:
+      if pump.nextVt():
+        pump.finish()
+        return true
+      if not pump.vt.isNil: return false
   # A packet's frames are received until the decoder wants more; then the
   # next packet is read.
   while true:
@@ -228,6 +374,24 @@ proc next(pump: var FramePump): bool =
     if frame.pts == AV_NOPTS_VALUE:
       continue
 
+    when defined(macosx):
+      if pump.vtYielded and frame.pts <= pump.vtLast:
+        continue
+      if pump.fixFrame != nil and frame.format != pump.fixFormat.cint:
+        let fixed = pump.fixFrame
+        av_frame_unref(fixed)
+        fixed.format = pump.fixFormat.cint
+        fixed.width = frame.width
+        fixed.height = frame.height
+        # Only the layout changes: the values stay the decoder's.
+        fixed.color_range = frame.color_range
+        fixed.colorspace = frame.colorspace
+        if sws_scale_frame(pump.fixSws, fixed, frame) < 0:
+          error "Could not convert a decoded frame"
+        fixed.pts = frame.pts
+        av_frame_unref(frame)
+        av_frame_move_ref(frame, fixed)
+
     if pump.grayFrame != nil:
       let grayFrame = pump.grayFrame
       av_frame_unref(grayFrame)
@@ -239,16 +403,7 @@ proc next(pump: var FramePump): bool =
       grayFrame.pts = frame.pts
       av_frame_unref(frame)
       av_frame_move_ref(frame, grayFrame)
-    let crop = pump.crop
-    if crop.w > 0:
-      # Clamp to this frame: the stream can change resolution mid-way.
-      let cw = min(crop.w, frame.width)
-      let ch = min(crop.h, frame.height)
-      let cx = min(crop.x, frame.width - cw)
-      let cy = min(crop.y, frame.height - ch)
-      cropView(frame, cx, cy, frame.width - cw - cx, frame.height - ch - cy)
-    if pump.untag:
-      frame.colorspace = AVColorSpace(2) # AVCOL_SPC_UNSPECIFIED
+    pump.finish()
     return true
 
 iterator videoPipeline*(processor: VideoProcessor, filter: string): ptr AVFrame =
@@ -509,6 +664,7 @@ proc motion*(bar: Bar, container: InputContainer, path: string, tb: AVRational,
   var processor = VideoProcessor(formatCtx: container.formatContext,
     codecCtx: initDecoder(videoStream.codecpar), tb: tb,
     videoIndex: videoStream.index)
+  processor.useVideoToolbox(videoStream)
 
   let inaccurateDur =
     if videoStream.duration != AV_NOPTS_VALUE and videoStream.time_base.isValid:

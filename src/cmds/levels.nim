@@ -189,6 +189,7 @@ proc computeLevels(job: var LevelsJob): tuple[data: seq[Unorm16], decodeErrors: 
       videoIndex: videoStream.index,
     )
     if job.m.kind == ekMotion:
+      processor.useVideoToolbox(videoStream)
       for u in processor.motionness(job.m.width.int32, job.m.blur.int32, job.rect):
         data.add u
     else:

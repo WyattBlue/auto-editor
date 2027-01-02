@@ -8,7 +8,7 @@
  -
 
 ## Performance
- -
+ - On macOS, `--edit motion` decodes H.264 and HEVC video with VideoToolbox, making analysis about 3x faster on high-bitrate files. Low-bitrate files, where the software decoder is as fast, still use it.
 
 ## Fixes
  -

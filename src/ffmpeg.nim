@@ -650,6 +650,9 @@ proc av_hwdevice_ctx_create*(device_ctx: ptr ptr AVBufferRef, t: AVHWDeviceType,
     header: "<libavutil/hwcontext.h>".}
 proc av_buffer_unref*(buf: ptr ptr AVBufferRef) {.importc,
     header: "<libavutil/buffer.h>".}
+proc av_buffer_create*(data: ptr uint8, size: csize_t,
+    free: proc (opaque: pointer, data: ptr uint8) {.cdecl.}, opaque: pointer,
+    flags: cint): ptr AVBufferRef {.importc, header: "<libavutil/buffer.h>".}
 
 type AVCodecHWConfig* {.importc, header: "<libavcodec/avcodec.h>".} = object
   pix_fmt*: AVPixelFormat
