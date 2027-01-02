@@ -738,10 +738,13 @@ type TimelineExport* = range[exV1 .. exEdl]
 
 proc overInput(inputs: seq[string], tl: v3, path: string): bool =
   ## Whether `path` is a file the edit reads.
-  var inputs = inputs
+  for input in inputs:
+    if isSameFile(input, path):
+      return true
   for src in tl.uniqueSources:
-    inputs.add src[]
-  inputs.anyIt(isSameFile(it, path))
+    if isSameFile(src[], path):
+      return true
+  false
 
 proc requireTimelineLicense(licenseKey: string, tl: v3) =
   # Timeline/project exports that draw from more than one source remain a paid
@@ -785,7 +788,7 @@ type DeviceAsk = tuple[faststart, noFragmented, isUrl: bool]
 
 proc renderMedia(edit: EditOptions, render: RenderOptions, tl: var v3,
     probes: Probes, mi: MediaInfo, plan: OutputPlan, namedOutput: bool,
-    inputVideo: VideoSettings, audio: AudioSettings, bar: Bar,
+    inputVideo: sink VideoSettings, audio: AudioSettings, bar: Bar,
     ask: DeviceAsk = (false, false, false)): bool =
   ## Render `tl` as `plan` has it, a clip sequence included, with the
   ## inputs' subtitle sidecars retimed beside it. `namedOutput` is whether
@@ -857,7 +860,9 @@ proc renderMedia(edit: EditOptions, render: RenderOptions, tl: var v3,
   # Retiming embedded subtitles is handled by makeMedia. Also retime every
   # subtitle-only sibling of each original media input into its own sidecar,
   # named after the output, which a device has no room for.
-  for input in (if device: @[] else: edit.inputs):
+  if device:
+    return true
+  for input in edit.inputs:
     let (inputDir, inputName, _) = agSplitFile(input)
     var inputLayer: seq[Clip]
     let baseLayer =
@@ -900,9 +905,10 @@ proc renderMedia(edit: EditOptions, render: RenderOptions, tl: var v3,
             if overInput(edit.inputs, tl, altered):
               error &"The subtitle would overwrite an input: {altered}"
             makeAlteredSubtitle(sibling, altered, inputLayer, tl.effects, tl.tb)
-  device
+  false
 
-proc editMedia*(args: var mainArgs, inputVideo: VideoSettings, audio: AudioSettings,
+proc editMedia*(args: var mainArgs, inputVideo: sink VideoSettings,
+    audio: AudioSettings,
     startTime: float = log.start) =
   av_log_set_level(AV_LOG_QUIET)
 
@@ -1010,7 +1016,8 @@ proc makeEdit*(options: sink EditOptions): Edit =
     result.close()
     raise
 
-proc makeEdit*(inputs: openArray[string], expr = edit(audioMethod())): Edit =
+proc makeEdit*(inputs: openArray[string],
+    expr: sink EditExpr = edit(audioMethod())): Edit =
   ## Keep the frames of `inputs` that `expr` marks, with every other option
   ## at its default.
   makeEdit(EditOptions(inputs: @inputs, edit: expr))
@@ -1035,7 +1042,7 @@ proc write*(e: Edit, format: TimelineExport, output = "",
   writeTimeline(tl, e.interner, e.probes, format, plan.path, name)
   plan.path
 
-proc render*(e: Edit, output = "", video = VideoSettings(),
+proc render*(e: Edit, output = "", video: sink VideoSettings = VideoSettings(),
     audio = AudioSettings(), options = RenderOptions()): string {.discardable.} =
   ## Render the edit as media, and return where: `output`, or with none,
   ## beside the first input.
