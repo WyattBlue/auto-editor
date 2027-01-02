@@ -132,9 +132,11 @@ proc progressWorker(data: ThreadData) {.thread.} =
 
   while not data.shouldStop.load():
     if data.paused.load():
-      data.sleeping.store(true)
       withLock data.lock:
         while data.paused.load() and not data.shouldStop.load():
+          # Said each time round: a bar ended right after it starts finds
+          # the worker back here without having drawn, and waits to hear it.
+          data.sleeping.store(true)
           data.wake.wait(data.lock)
     else:
       data.sleeping.store(false)
@@ -268,8 +270,8 @@ proc start*(bar: Bar, total: float, title: string) =
     bar.threadData.total.store(total)
     bar.threadData.progress.store(0.0)
     bar.threadData.begin = epochTime()
-    bar.threadData.sleeping.store(false)
     withLock bar.threadData.lock:
+      bar.threadData.sleeping.store(false)
       bar.threadData.paused.store(false)
       bar.threadData.wake.signal()
 
